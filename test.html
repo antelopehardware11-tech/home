@@ -1,0 +1,3072 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>林楊五金 - 智慧庫存系統 (Macaron v5.8.3 Dashboard+)</title>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- SheetJS for Excel operations -->
+    <script lang="javascript" src="https://cdn.sheetjs.com/xlsx-0.20.1/package/dist/xlsx.full.min.js"></script>
+    
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@300;400;500;600&family=Zen+Maru+Gothic:wght@400;500;700&display=swap" rel="stylesheet">
+
+    <style>
+        body { 
+            font-family: 'Zen Maru Gothic', 'Microsoft JhengHei', sans-serif; 
+            background-color: #fff0f5; 
+            color: #5d5d5d;
+        }
+        
+        /* Macaron UI Styles */
+        .sidebar-item { transition: all 0.3s ease; border-radius: 9999px; margin-bottom: 0.5rem; }
+        .sidebar-item:hover { background-color: #ffe4e6; color: #ec4899; transform: translateX(4px); }
+        .sidebar-item.active { background-color: #fce7f3; color: #db2777; font-weight: 700; box-shadow: 0 2px 10px rgba(236, 72, 153, 0.15); }
+        .macaron-card { background: white; border-radius: 1.5rem; border: 2px solid #fff5f7; box-shadow: 0 4px 20px rgba(255, 182, 193, 0.2); transition: all 0.3s ease; }
+        .macaron-card:hover { border-color: #fbcfe8; }
+        .btn-macaron { border-radius: 1rem; font-weight: 600; transition: all 0.2s; box-shadow: 0 4px 0 rgba(0,0,0,0.05); }
+        .btn-macaron:active { transform: translateY(2px); box-shadow: none; }
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #fff0f5; }
+        ::-webkit-scrollbar-thumb { background: #fbcfe8; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #f472b6; }
+        .fade-in { animation: fadeIn 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .modal-overlay { background-color: rgba(255, 255, 255, 0.6); backdrop-filter: blur(4px); }
+        .macaron-table thead tr { background-color: #fff1f2; color: #be185d; }
+        .macaron-table th:first-child { border-top-left-radius: 1rem; border-bottom-left-radius: 1rem; }
+        .macaron-table th:last-child { border-top-right-radius: 1rem; border-bottom-right-radius: 1rem; }
+        .table-input { transition: all 0.2s; border: 1px solid transparent; }
+        .table-input:focus { background-color: #fff; border-color: #fbcfe8; box-shadow: 0 0 0 2px rgba(251, 207, 232, 0.5); }
+        .btn-delete { transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1); }
+        .btn-delete:hover { transform: scale(1.1); background-color: #fee2e2; }
+        .btn-delete:active { transform: scale(0.95); }
+
+        /* --- PRINT STYLES (9x13cm) --- */
+        @media print {
+            @page {
+                size: 90mm 130mm; /* 寬9cm 長13cm */
+                margin: 0;
+            }
+            body * {
+                visibility: hidden;
+            }
+            #print-area, #print-area * {
+                visibility: visible;
+            }
+            #print-area {
+                position: absolute;
+                left: 0;
+                top: 0;
+                width: 90mm;
+                background: white;
+                color: black;
+            }
+            .print-page {
+                width: 90mm;
+                height: 129mm;
+                padding: 5mm;
+                page-break-after: always;
+                position: relative;
+                display: flex;
+                flex-direction: column;
+                box-sizing: border-box;
+            }
+            .print-page:last-child {
+                page-break-after: auto;
+            }
+            .no-print { display: none !important; }
+        }
+
+        .receipt-preview-container {
+            width: 90mm;
+            height: 130mm;
+            background: white;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+            margin: 0 auto 1rem auto;
+            padding: 5mm;
+            display: flex;
+            flex-direction: column;
+            border: 1px dashed #ccc;
+            position: relative;
+            overflow: hidden;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useMemo, useRef } = React;
+
+        // --- Utils & Constants ---
+        const COMPANY_NAME = "林楊五金有限公司"; 
+        const COMPANY_SUB = "Antelope Hardware Ltd.";
+        
+        const generateId = () => '_' + Math.random().toString(36).substr(2, 9);
+        const formatCurrency = (num) => new Intl.NumberFormat('zh-TW', { style: 'currency', currency: 'TWD', minimumFractionDigits: 0, maximumFractionDigits: 0 }).format(num || 0);
+
+        // --- Receipt/Print Component ---
+        const ReceiptPreview = ({ data, onClose }) => {
+            const ITEMS_PER_PAGE = 7;
+            
+            const pages = useMemo(() => {
+                if (!data || !data.items) return [];
+                const chunks = [];
+                for (let i = 0; i < data.items.length; i += ITEMS_PER_PAGE) {
+                    chunks.push(data.items.slice(i, i + ITEMS_PER_PAGE));
+                }
+                return chunks.length > 0 ? chunks : [[]];
+            }, [data]);
+
+            const handlePrint = () => {
+                window.print();
+            };
+
+            const getTitle = (type) => {
+                switch(type) {
+                    case 'IN': return '進貨驗收單';
+                    case 'OUT': return '出貨明細單';
+                    case 'RETURN': return '退貨通知單';
+                    default: return '單據明細';
+                }
+            };
+
+            return (
+                <div className="fixed inset-0 z-50 flex items-center justify-center modal-overlay">
+                    <div className="bg-gray-100 rounded-2xl shadow-2xl p-4 max-h-[90vh] overflow-hidden flex flex-col w-[500px]">
+                        <div className="flex justify-between items-center mb-4 px-2">
+                            <h3 className="font-bold text-gray-700 flex items-center gap-2">
+                                <i data-lucide="printer" className="text-gray-500"></i>
+                                列印預覽 (9x13cm)
+                            </h3>
+                            <button onClick={onClose} className="p-2 hover:bg-gray-200 rounded-full"><i data-lucide="x"></i></button>
+                        </div>
+                        
+                        <div className="overflow-y-auto flex-1 bg-gray-300 p-4 rounded-xl flex flex-col items-center gap-4">
+                            <div id="print-area">
+                                {pages.map((pageItems, pageIndex) => (
+                                    <div key={pageIndex} className={window.matchMedia('print').matches ? 'print-page' : 'receipt-preview-container'}>
+                                        <div className="border-b-2 border-black pb-2 mb-2 text-center">
+                                            <h1 className="text-lg font-bold tracking-widest">{COMPANY_NAME}</h1>
+                                            <div className="text-sm font-bold mt-1">{getTitle(data.type)}</div>
+                                            <div className="flex justify-between text-[10px] mt-2 text-left">
+                                                <div>
+                                                    <div>單號: {data.docNo || '預覽'}</div>
+                                                    <div>對象: {data.partner || '---'}</div>
+                                                </div>
+                                                <div className="text-right">
+                                                    <div>日期: {data.date}</div>
+                                                    <div>頁次: {pageIndex + 1}/{pages.length}</div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div className="flex-1">
+                                            <table className="w-full text-[10px] table-fixed">
+                                                <thead>
+                                                    <tr className="border-b border-black">
+                                                        <th className="text-left w-5/12 pb-1">品名/規格</th>
+                                                        <th className="text-right w-2/12 pb-1">數量</th>
+                                                        <th className="text-right w-2/12 pb-1">單價</th>
+                                                        <th className="text-right w-3/12 pb-1">小計</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {pageItems.map((item, idx) => (
+                                                        <tr key={idx} className="border-b border-gray-300 border-dashed">
+                                                            <td className="py-1 align-top pr-1 break-words">
+                                                                {item.name}
+                                                                {item.spec && <div className="text-[9px] text-gray-500 scale-95 origin-left">{item.spec}</div>}
+                                                                {/* Batch Info for Print */}
+                                                                {item.batchNo && <div className="text-[8px] text-gray-400 scale-90 origin-left">批號:{item.batchNo}</div>}
+                                                            </td>
+                                                            <td className="py-1 align-top text-right">{(item.cartQty !== undefined ? item.cartQty : (item.qty || item.returnQty || item.inboundQty))}</td>
+                                                            <td className="py-1 align-top text-right">{Math.round((item.cartPrice !== undefined ? item.cartPrice : (item.price || item.returnPrice || item.inboundCost)))}</td>
+                                                            <td className="py-1 align-top text-right font-bold">
+                                                                {Math.round((item.cartQty !== undefined ? item.cartQty : (item.qty || item.returnQty || item.inboundQty)) * (item.cartPrice !== undefined ? item.cartPrice : (item.price || item.cartPrice || item.returnPrice || item.inboundCost)))}
+                                                            </td>
+                                                        </tr>
+                                                    ))}
+                                                    {pageIndex === pages.length - 1 && Array.from({ length: ITEMS_PER_PAGE - pageItems.length }).map((_, i) => (
+                                                        <tr key={`fill-${i}`}><td colSpan="4" className="py-1">&nbsp;</td></tr>
+                                                    ))}
+                                                </tbody>
+                                            </table>
+                                        </div>
+
+                                        <div className="border-t-2 border-black pt-2 mt-auto">
+                                            {pageIndex === pages.length - 1 ? (
+                                                <>
+                                                    <div className="flex justify-between text-xs font-bold mb-1">
+                                                        <span>總計金額:</span>
+                                                        <span className="text-sm">{formatCurrency(data.total)}</span>
+                                                    </div>
+                                                    {data.note && <div className="text-[9px]">備註: {data.note}</div>}
+                                                    <div className="text-[9px] text-center mt-2 border-t border-gray-300 pt-1">
+                                                        檢貨人員: _________  簽收: _________
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <div className="text-[10px] text-center italic text-gray-500">續下頁...</div>
+                                            )}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="mt-4 flex gap-3 no-print">
+                            <button onClick={onClose} className="flex-1 py-3 rounded-xl font-bold bg-white text-gray-600 border border-gray-200 hover:bg-gray-50">關閉</button>
+                            <button onClick={handlePrint} className="flex-1 py-3 rounded-xl font-bold bg-blue-500 text-white hover:bg-blue-600 shadow-lg shadow-blue-200 flex justify-center items-center gap-2">
+                                <i data-lucide="printer"></i> 列印單據
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- Main App Component ---
+        const App = () => {
+            const [view, setView] = useState('dashboard');
+            const [inventory, setInventory] = useState([]);
+            const [orders, setOrders] = useState([]); 
+            const [transactions, setTransactions] = useState([]); 
+            const [suppliers, setSuppliers] = useState([]);
+            const [priceHistory, setPriceHistory] = useState([]); 
+            const [notification, setNotification] = useState(null);
+            const [previewData, setPreviewData] = useState(null);
+
+            // --- DATA MIGRATION & SYNC CORE ---
+            useEffect(() => {
+                const loadedInv = localStorage.getItem('ah_inventory');
+                const loadedOrd = localStorage.getItem('ah_orders');
+                const loadedTrans = localStorage.getItem('ah_transactions');
+                const loadedSup = localStorage.getItem('ah_suppliers');
+                const loadedPriceHist = localStorage.getItem('ah_price_history');
+
+                try {
+                    let parsedInv = loadedInv ? JSON.parse(loadedInv) : [];
+                    let parsedTransactions = loadedTrans ? JSON.parse(loadedTrans) : [];
+                    let parsedSuppliers = loadedSup ? JSON.parse(loadedSup) : [];
+
+                    // --- MIGRATION STEP 1: Supplier Sync ---
+                    const existingNames = new Set(parsedSuppliers.map(s => s.name));
+                    let newSyncedCount = 0;
+
+                    parsedTransactions.forEach(t => {
+                        if ((t.type === 'IN' || t.type === 'RETURN') && t.partner && !existingNames.has(t.partner)) {
+                            parsedSuppliers.push({
+                                id: generateId(),
+                                name: t.partner,
+                                contact: '歷史同步',
+                                phone: ''
+                            });
+                            existingNames.add(t.partner);
+                            newSyncedCount++;
+                        }
+                    });
+
+                    // --- MIGRATION STEP 2: ID Re-linking ---
+                    let repairedTxCount = 0;
+                    
+                    const invMap = new Map();
+                    parsedInv.forEach(item => {
+                        const key = `${item.name?.trim()}_${item.spec?.trim()}`;
+                        invMap.set(key, item.id);
+                    });
+
+                    const updatedTransactions = parsedTransactions.map(tx => {
+                        let txModified = false;
+                        const newItems = tx.items.map(item => {
+                            let itemModified = false;
+                            let newItem = { ...item };
+
+                            // 2a. ID Repair
+                            const exists = parsedInv.some(i => i.id === newItem.productId);
+                            if (!exists) {
+                                const key = `${newItem.name?.trim()}_${newItem.spec?.trim()}`;
+                                const foundId = invMap.get(key);
+                                if (foundId) {
+                                    newItem.productId = foundId;
+                                    itemModified = true;
+                                }
+                            }
+
+                            // 2b. Batch Retrofit
+                            if (tx.type === 'IN' && !newItem.batchNo) {
+                                const dateStr = tx.date.replace(/-/g, '');
+                                newItem.batchNo = `AUTO-${dateStr}`; 
+                                newItem.mfgDate = tx.date;
+                                newItem.expDate = '';
+                                itemModified = true;
+                            }
+
+                            if (itemModified) txModified = true;
+                            return newItem;
+                        });
+
+                        if (txModified) {
+                            repairedTxCount++;
+                            return { ...tx, items: newItems };
+                        }
+                        return tx;
+                    });
+
+                    if (loadedInv) setInventory(parsedInv);
+                    if (loadedOrd) setOrders(JSON.parse(loadedOrd));
+                    setTransactions(updatedTransactions); 
+                    setSuppliers(parsedSuppliers);
+                    if (loadedPriceHist) setPriceHistory(JSON.parse(loadedPriceHist));
+
+                    if (newSyncedCount > 0 || repairedTxCount > 0) {
+                        setTimeout(() => showNotification(`系統已優化：同步 ${newSyncedCount} 供應商, 修復/升級 ${repairedTxCount} 筆交易紀錄`), 500);
+                    }
+
+                } catch (e) {
+                    console.error("Data load error", e);
+                    showNotification("讀取歷史資料時發生錯誤，部分資料可能已重置", "error");
+                }
+            }, []);
+
+            useEffect(() => {
+                localStorage.setItem('ah_inventory', JSON.stringify(inventory));
+                localStorage.setItem('ah_orders', JSON.stringify(orders));
+                localStorage.setItem('ah_transactions', JSON.stringify(transactions));
+                localStorage.setItem('ah_suppliers', JSON.stringify(suppliers));
+                localStorage.setItem('ah_price_history', JSON.stringify(priceHistory));
+            }, [inventory, orders, transactions, suppliers, priceHistory]);
+
+            const showNotification = (msg, type = 'success') => {
+                setNotification({ msg, type });
+                setTimeout(() => setNotification(null), 3000);
+            };
+
+            const handlePrintPreview = (transaction) => {
+                setPreviewData(transaction);
+            };
+
+            const handleImportCSV = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+
+                const reader = new FileReader();
+                reader.onload = (evt) => {
+                    const bstr = evt.target.result;
+                    const wb = XLSX.read(bstr, { type: 'binary' });
+                    const wsname = wb.SheetNames[0];
+                    const ws = wb.Sheets[wsname];
+                    const data = XLSX.utils.sheet_to_json(ws);
+                    
+                    const newOrders = data
+                        .filter(row => row['訂單編號'] && row['產品名稱']) 
+                        .map(row => ({
+                            id: row['訂單編號'] || generateId(),
+                            quotationNo: row['報價單號'] || '',
+                            supplier: row['供應商名稱'] || '未知供應商',
+                            productName: row['產品名稱'] || '未命名產品',
+                            spec: row['規格'] || '',
+                            qty: Number(row['數量']) || 0,
+                            unitCost: Number(row['成交單價']) || 0,
+                            taxType: row['稅別'] || '不含稅',
+                            date: row['下單日期'] || new Date().toISOString().split('T')[0],
+                            status: 'imported_raw' 
+                        }));
+
+                    if (newOrders.length === 0) {
+                        showNotification('匯入失敗：未找到有效資料，請檢查欄位名稱', 'error');
+                        return;
+                    }
+
+                    setSuppliers(prev => {
+                        const uniqueSuppliers = [...new Set(newOrders.map(o => o.supplier))].filter(Boolean);
+                        const existingNames = new Set(prev.map(s => s.name));
+                        const newSupplierObjs = uniqueSuppliers
+                            .filter(name => !existingNames.has(name))
+                            .map(name => ({
+                                id: generateId(),
+                                name: name,
+                                contact: '',
+                                phone: ''
+                            }));
+                        return [...prev, ...newSupplierObjs];
+                    });
+
+                    setOrders(prev => {
+                        const history = prev.filter(o => o.status !== 'imported_raw');
+                        return [...history, ...newOrders];
+                    });
+                    
+                    showNotification(`成功匯入 ${newOrders.length} 筆資料`);
+                    e.target.value = null; 
+                };
+                reader.readAsBinaryString(file);
+            };
+
+            const confirmStockIn = (selectedOrders) => {
+                if(selectedOrders.length === 0) return;
+
+                // --- 2025-02-18 v5.8.2 UPDATE: Supplier Name Logic ---
+                // Detect if all selected orders come from the same supplier or mixed
+                const uniqueSuppliers = [...new Set(selectedOrders.map(o => o.supplier).filter(s => s && s.trim() !== ''))];
+                let txPartnerName = '批量匯入';
+                
+                if (uniqueSuppliers.length === 1) {
+                    txPartnerName = uniqueSuppliers[0];
+                } else if (uniqueSuppliers.length > 1) {
+                    txPartnerName = '批量匯入 (混和廠商)';
+                }
+                // -----------------------------------------------------
+
+                let updatedInventory = JSON.parse(JSON.stringify(inventory));
+                const transactionItems = [];
+
+                selectedOrders.forEach(order => {
+                    const existingIdx = updatedInventory.findIndex(i => i.name === order.productName && i.spec === order.spec);
+                    let targetId;
+
+                    if (existingIdx >= 0) {
+                        const item = updatedInventory[existingIdx];
+                        targetId = item.id;
+                        const totalValue = (item.qty * item.avgCost) + (order.qty * order.unitCost);
+                        const totalQty = item.qty + order.qty;
+                        updatedInventory[existingIdx] = {
+                            ...item,
+                            qty: totalQty,
+                            avgCost: totalQty > 0 ? totalValue / totalQty : 0
+                        };
+                    } else {
+                        targetId = generateId();
+                        updatedInventory.push({
+                            id: targetId,
+                            name: order.productName,
+                            spec: order.spec,
+                            qty: order.qty,
+                            avgCost: order.unitCost,
+                            retailPrice: 0,
+                            supplier: order.supplier,
+                            location: '未分類'
+                        });
+                    }
+
+                    transactionItems.push({
+                        productId: targetId,
+                        name: order.productName,
+                        spec: order.spec,
+                        qty: order.qty,
+                        price: order.unitCost,
+                        batchNo: `IMP-${new Date().toISOString().split('T')[0].replace(/-/g,'')}`,
+                        mfgDate: new Date().toISOString().split('T')[0],
+                        expDate: ''
+                    });
+                });
+
+                const newTx = {
+                    id: generateId(),
+                    type: 'IN',
+                    date: new Date().toISOString().split('T')[0],
+                    docNo: `IN-${Date.now()}`,
+                    partner: txPartnerName, // Use the smart detected name
+                    items: transactionItems,
+                    total: selectedOrders.reduce((sum, o) => sum + (o.qty * o.unitCost), 0),
+                    note: '從歷史訂單匯入'
+                };
+
+                setInventory(updatedInventory);
+                setTransactions(prev => [newTx, ...prev]);
+                setOrders(prevOrders => 
+                    prevOrders.map(o => selectedOrders.find(so => so.id === o.id) ? { ...o, status: 'stocked' } : o)
+                );
+                showNotification(`成功將 ${selectedOrders.length} 筆項目轉入庫存`);
+            };
+
+            const fullBackup = () => {
+                const data = { inventory, orders, transactions, suppliers, priceHistory };
+                const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `林楊五金_資料備份_${new Date().toISOString().split('T')[0]}.json`;
+                a.click();
+            };
+
+            const restoreBackup = (e) => {
+                const file = e.target.files[0];
+                if(!file) return;
+                const reader = new FileReader();
+                reader.onload = (evt) => {
+                    try {
+                        const data = JSON.parse(evt.target.result);
+                        if(confirm('確定要還原備份嗎？目前的資料將被覆蓋。')) {
+                            setInventory(data.inventory || []);
+                            setOrders(data.orders || []);
+                            setTransactions(data.transactions || []);
+                            setSuppliers(data.suppliers || []);
+                            if(data.priceHistory) setPriceHistory(data.priceHistory);
+                            showNotification('資料還原成功');
+                        }
+                    } catch(err) {
+                        showNotification('備份檔案格式錯誤', 'error');
+                    }
+                };
+                reader.readAsText(file);
+            };
+
+            const clearAllData = () => {
+                if (confirm("【嚴重警告】\n\n您即將刪除系統內「所有」資料！")) {
+                    localStorage.removeItem('ah_inventory');
+                    localStorage.removeItem('ah_orders');
+                    localStorage.removeItem('ah_transactions');
+                    localStorage.removeItem('ah_suppliers');
+                    localStorage.removeItem('ah_price_history');
+                    
+                    setInventory([]);
+                    setOrders([]);
+                    setTransactions([]);
+                    setSuppliers([]);
+                    setPriceHistory([]);
+                    
+                    showNotification('系統資料已全數清空', 'error');
+                }
+            };
+
+            useEffect(() => {
+                if (window.lucide) window.lucide.createIcons();
+            }, [view, transactions, inventory]); 
+
+            return (
+                <div className="flex h-screen overflow-hidden">
+                    {previewData && <ReceiptPreview data={previewData} onClose={() => setPreviewData(null)} />}
+
+                    <div className="w-64 bg-white border-r border-pink-100 flex flex-col shadow-sm z-20">
+                        <div className="p-6 border-b border-pink-50">
+                            <h1 className="text-xl font-bold flex items-center gap-2 text-pink-600">
+                                <i data-lucide="candy" className="text-pink-400"></i>
+                                {COMPANY_NAME.split('有限公司')[0]}
+                            </h1>
+                            <p className="text-[10px] text-pink-400 mt-1 font-medium tracking-wider pl-8">{COMPANY_SUB}</p>
+                        </div>
+                        <nav className="flex-1 p-4 space-y-1 overflow-y-auto">
+                            <NavButton icon="layout-dashboard" label="總覽儀表板" active={view === 'dashboard'} onClick={() => setView('dashboard')} />
+                            <NavButton icon="import" label="訂單匯入 / 轉庫存" active={view === 'import'} onClick={() => setView('import')} />
+                            <NavButton icon="boxes" label="庫存管理 & 分裝" active={view === 'inventory'} onClick={() => setView('inventory')} />
+                            <NavButton icon="flask-conical" label="化學品管理模組" active={view === 'chemical'} onClick={() => setView('chemical')} />
+                            <NavButton icon="calculator" label="網路平台定價試算" active={view === 'calculator'} onClick={() => setView('calculator')} />
+                            <NavButton icon="truck" label="出貨/銷貨單 (OUT)" active={view === 'outbound'} onClick={() => setView('outbound')} />
+                            <NavButton icon="container" label="進貨單 (IN)" active={view === 'inbound'} onClick={() => setView('inbound')} />
+                            <NavButton icon="undo-2" label="退貨管理 (RT)" active={view === 'return'} onClick={() => setView('return')} />
+                            <NavButton icon="users" label="供應商名冊" active={view === 'suppliers'} onClick={() => setView('suppliers')} />
+                            <NavButton icon="file-spreadsheet" label="會計與報表" active={view === 'reports'} onClick={() => setView('reports')} />
+                            <NavButton icon="settings" label="系統設定與備份" active={view === 'settings'} onClick={() => setView('settings')} />
+                        </nav>
+                        <div className="p-4 border-t border-pink-50 text-xs text-center text-pink-300">
+                            v5.8.3 Dashboard+
+                        </div>
+                    </div>
+
+                    <div className="flex-1 flex flex-col overflow-hidden bg-[#fff0f5]">
+                        <header className="bg-white/60 backdrop-blur-md border-b border-pink-100 p-4 flex justify-between items-center z-10 sticky top-0">
+                            <h2 className="text-xl font-bold text-gray-700 flex items-center gap-2">
+                                <span className="w-2 h-6 bg-pink-400 rounded-full"></span>
+                                {view === 'dashboard' && '營運總覽'}
+                                {view === 'import' && '歷史訂單匯入與入庫'}
+                                {view === 'inventory' && '庫存清單與維護'}
+                                {view === 'chemical' && '化學品效期與追溯管理'}
+                                {view === 'calculator' && '網路平台定價與利潤試算'}
+                                {view === 'outbound' && '出貨單開立'}
+                                {view === 'inbound' && '進貨單管理 (含批號)'}
+                                {view === 'return' && '供應商退貨作業'}
+                                {view === 'suppliers' && '供應商資料維護'}
+                                {view === 'reports' && '盤點與稅務報表'}
+                                {view === 'settings' && '系統設定與備份'}
+                            </h2>
+                            <div className="text-sm text-pink-500 font-medium px-4 py-1 bg-pink-50 rounded-full border border-pink-100">
+                                {new Date().toLocaleDateString()}
+                            </div>
+                        </header>
+
+                        <main className="flex-1 overflow-auto p-6 relative">
+                            {notification && (
+                                <div className={`absolute top-6 right-6 px-6 py-4 rounded-2xl shadow-xl text-white z-50 fade-in font-bold flex items-center gap-2 ${notification.type === 'error' ? 'bg-red-400' : 'bg-green-400'}`}>
+                                    {notification.type === 'error' ? <i data-lucide="alert-circle" className="w-5 h-5"></i> : <i data-lucide="check-circle" className="w-5 h-5"></i>}
+                                    {notification.msg}
+                                </div>
+                            )}
+
+                            {view === 'dashboard' && <Dashboard inventory={inventory} transactions={transactions} />}
+                            {view === 'import' && <ImportView orders={orders} onImport={handleImportCSV} onConfirm={confirmStockIn} />}
+                            {view === 'inventory' && <InventoryView inventory={inventory} setInventory={setInventory} />}
+                            {view === 'chemical' && <ChemicalView inventory={inventory} setInventory={setInventory} transactions={transactions} setTransactions={setTransactions} showNotification={showNotification} onPreview={handlePrintPreview} />}
+                            {view === 'calculator' && <PriceCalculator inventory={inventory} priceHistory={priceHistory} setPriceHistory={setPriceHistory} showNotification={showNotification} />}
+                            {view === 'outbound' && <OutboundView inventory={inventory} setInventory={setInventory} transactions={transactions} setTransactions={setTransactions} orders={orders} onPreview={handlePrintPreview} />}
+                            {view === 'inbound' && <InboundView inventory={inventory} setInventory={setInventory} transactions={transactions} setTransactions={setTransactions} suppliers={suppliers} setSuppliers={setSuppliers} onPreview={handlePrintPreview} />}
+                            {view === 'return' && <ReturnView transactions={transactions} setTransactions={setTransactions} inventory={inventory} setInventory={setInventory} suppliers={suppliers} onPreview={handlePrintPreview} />}
+                            {view === 'suppliers' && <SuppliersView suppliers={suppliers} setSuppliers={setSuppliers} />}
+                            {view === 'reports' && <ReportsView inventory={inventory} transactions={transactions} setInventory={setInventory} />}
+                            {view === 'settings' && (
+                                <div className="space-y-6 max-w-2xl mx-auto fade-in">
+                                    <div className="macaron-card p-8">
+                                        <div className="flex items-center gap-3 mb-6">
+                                            <div className="bg-blue-100 p-3 rounded-full text-blue-500"><i data-lucide="download-cloud"></i></div>
+                                            <h3 className="text-xl font-bold text-gray-700">資料備份</h3>
+                                        </div>
+                                        <p className="mb-4 text-gray-500">將目前所有系統資料（庫存、訂單、交易紀錄、定價紀錄）匯出為 JSON 檔，建議每週備份。</p>
+                                        <button onClick={fullBackup} className="btn-macaron bg-blue-400 hover:bg-blue-500 text-white px-6 py-3 w-full shadow-lg shadow-blue-200">
+                                            下載完整備份 (JSON)
+                                        </button>
+                                    </div>
+                                    
+                                    <div className="macaron-card p-8 border-yellow-100">
+                                        <div className="flex items-center gap-3 mb-6">
+                                            <div className="bg-yellow-100 p-3 rounded-full text-yellow-600"><i data-lucide="upload-cloud"></i></div>
+                                            <h3 className="text-xl font-bold text-gray-700">資料還原</h3>
+                                        </div>
+                                        <p className="mb-4 text-gray-500">還原先前的備份檔案 (請謹慎操作，這將覆蓋現有資料)。</p>
+                                        <div className="relative">
+                                            <input type="file" accept=".json" onChange={restoreBackup} 
+                                                className="block w-full text-sm text-slate-500 file:mr-4 file:py-2.5 file:px-6 file:rounded-full file:border-0 file:text-sm file:font-bold file:bg-yellow-50 file:text-yellow-700 hover:file:bg-yellow-100 cursor-pointer"/>
+                                        </div>
+                                    </div>
+
+                                    <div className="macaron-card p-8 border-red-100 bg-red-50/30">
+                                        <div className="flex items-center gap-3 mb-6">
+                                            <div className="bg-red-100 p-3 rounded-full text-red-500"><i data-lucide="trash-2"></i></div>
+                                            <h3 className="text-xl font-bold text-red-600">危險區域：重置系統</h3>
+                                        </div>
+                                        <p className="mb-4 text-red-400/80 text-sm">此操作將永久刪除所有資料，讓系統回到初始狀態。</p>
+                                        <button onClick={clearAllData} className="btn-macaron bg-white border-2 border-red-400 text-red-500 hover:bg-red-400 hover:text-white px-6 py-3 w-full transition-colors">
+                                            刪除所有資料 (Reset)
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </main>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- Sub Components ---
+
+        const NavButton = ({ icon, label, active, onClick }) => (
+            <button onClick={onClick} className={`sidebar-item w-full flex items-center gap-3 px-5 py-3 text-sm ${active ? 'active' : 'text-gray-400'}`}>
+                <i data-lucide={icon} className="w-5 h-5"></i>
+                {label}
+            </button>
+        );
+
+        const Dashboard = ({ inventory, transactions }) => {
+            const totalStockValue = inventory.reduce((acc, item) => acc + (item.qty * item.avgCost), 0);
+            const totalItems = inventory.length;
+            const lowStock = inventory.filter(i => i.qty < 5).length;
+            const recentSales = transactions.filter(t => t.type === 'OUT').slice(0, 5);
+
+            // New: Top 10 Urgent Chemicals Logic
+            const chemicalAlerts = useMemo(() => {
+                const today = new Date();
+                today.setHours(0,0,0,0);
+
+                return inventory
+                    .filter(i => i.isChemical)
+                    .map(item => {
+                        if (!item.chemExpDate) return { ...item, daysLeft: 9999, status: 'unknown' };
+                        const exp = new Date(item.chemExpDate);
+                        const diffTime = exp - today;
+                        const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+                        return { ...item, daysLeft: diffDays };
+                    })
+                    .sort((a, b) => a.daysLeft - b.daysLeft)
+                    .slice(0, 10);
+            }, [inventory]);
+
+            const getChemStatus = (days) => {
+                if (days === 9999) return { label: '未設效期', color: 'bg-gray-100 text-gray-400' };
+                if (days < 0) return { label: '已過期', color: 'bg-red-100 text-red-600' };
+                if (days <= 30) return { label: `剩 ${days} 天`, color: 'bg-orange-100 text-orange-600' };
+                return { label: `剩 ${days} 天`, color: 'bg-teal-100 text-teal-600' };
+            };
+
+            return (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 fade-in h-full">
+                    <div className="macaron-card p-6 flex flex-col items-center text-center border-b-4 border-blue-300">
+                        <div className="bg-blue-100 p-3 rounded-full mb-3 text-blue-500"><i data-lucide="dollar-sign" className="w-6 h-6"></i></div>
+                        <div className="text-gray-400 text-sm font-bold">庫存總成本</div>
+                        <div className="text-3xl font-bold text-gray-700 mt-1">{formatCurrency(totalStockValue)}</div>
+                    </div>
+                    <div className="macaron-card p-6 flex flex-col items-center text-center border-b-4 border-green-300">
+                        <div className="bg-green-100 p-3 rounded-full mb-3 text-green-500"><i data-lucide="package" className="w-6 h-6"></i></div>
+                        <div className="text-gray-400 text-sm font-bold">庫存品項數</div>
+                        <div className="text-3xl font-bold text-gray-700 mt-1">{totalItems} <span className="text-sm text-gray-400">項</span></div>
+                    </div>
+                    <div className="macaron-card p-6 flex flex-col items-center text-center border-b-4 border-red-300">
+                        <div className="bg-red-100 p-3 rounded-full mb-3 text-red-500"><i data-lucide="alert-triangle" className="w-6 h-6"></i></div>
+                        <div className="text-gray-400 text-sm font-bold">低庫存警示</div>
+                        <div className="text-3xl font-bold text-red-500 mt-1">{lowStock} <span className="text-sm text-red-300">項</span></div>
+                    </div>
+
+                    {/* Left: Recent Sales */}
+                    <div className="col-span-1 md:col-span-2 macaron-card p-6 mt-2 flex flex-col">
+                        <h3 className="font-bold mb-4 text-gray-700 text-lg flex items-center gap-2">
+                            <i data-lucide="history" className="text-blue-400"></i> 近期出貨紀錄
+                        </h3>
+                        <div className="overflow-x-auto flex-1">
+                            <table className="w-full text-sm text-left macaron-table">
+                                <thead>
+                                    <tr>
+                                        <th className="p-3 pl-4">單號</th>
+                                        <th className="p-3">日期</th>
+                                        <th className="p-3">客戶/對象</th>
+                                        <th className="p-3 text-right pr-4">金額</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {recentSales.map(t => (
+                                        <tr key={t.id} className="border-b border-gray-100 hover:bg-pink-50/50 transition">
+                                            <td className="p-3 pl-4 text-blue-500 font-bold rounded-l-lg">{t.docNo}</td>
+                                            <td className="p-3">{t.date}</td>
+                                            <td className="p-3">{t.partner}</td>
+                                            <td className="p-3 text-right pr-4 font-bold text-gray-600 rounded-r-lg">{formatCurrency(t.total)}</td>
+                                        </tr>
+                                    ))}
+                                    {recentSales.length === 0 && <tr><td colSpan="4" className="p-8 text-center text-gray-400 bg-gray-50 rounded-xl m-2">無近期紀錄，快去開張吧！✨</td></tr>}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    {/* Right: Chemical Alerts (New Feature) */}
+                    <div className="col-span-1 md:col-span-1 macaron-card p-6 mt-2 border-l-4 border-teal-300 flex flex-col bg-teal-50/20">
+                        <h3 className="font-bold mb-4 text-gray-700 text-lg flex items-center gap-2">
+                            <i data-lucide="flask-conical" className="text-teal-500"></i> 化學品效期預警
+                            <span className="text-xs bg-teal-100 text-teal-600 px-2 py-0.5 rounded-full ml-auto">Top 10</span>
+                        </h3>
+                        <div className="overflow-y-auto flex-1 max-h-[300px] pr-1">
+                            {chemicalAlerts.map(item => {
+                                const status = getChemStatus(item.daysLeft);
+                                return (
+                                    <div key={item.id} className="mb-3 p-3 bg-white rounded-xl shadow-sm border border-gray-100 flex justify-between items-center group hover:border-teal-200 transition">
+                                        <div className="overflow-hidden">
+                                            <div className="font-bold text-gray-700 text-sm truncate">{item.name}</div>
+                                            <div className="text-[10px] text-gray-400 truncate">{item.spec}</div>
+                                        </div>
+                                        <div className={`text-[10px] font-bold px-2 py-1 rounded-lg shrink-0 ${status.color}`}>
+                                            {status.label}
+                                        </div>
+                                    </div>
+                                )
+                            })}
+                            {chemicalAlerts.length === 0 && (
+                                <div className="text-center text-gray-400 py-8 text-sm">
+                                    <div className="mb-2">🌿</div>
+                                    目前無列管化學品或無需預警
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- UPGRADED CHEMICAL VIEW WITH MANUAL ENTRY & TRACE LINKING (v5.8.1) ---
+        const ChemicalView = ({ inventory, setInventory, transactions, setTransactions, showNotification, onPreview }) => {
+            const [searchTerm, setSearchTerm] = useState('');
+            const [isAdding, setIsAdding] = useState(false);
+            const [selectedChem, setSelectedChem] = useState(null);
+            
+            // Manual Trace Modal State
+            const [showTraceModal, setShowTraceModal] = useState(false);
+            const [manualTraceData, setManualTraceData] = useState({
+                id: null, // If present, it's an EDIT
+                type: 'IN',
+                date: new Date().toISOString().split('T')[0],
+                partner: '',
+                batchNo: '',
+                qty: 1,
+                updateStock: false, // Default false based on user requirement
+                note: '補登紀錄'
+            });
+
+            // Search existing inventory
+            const nonChemItems = inventory.filter(i => !i.isChemical && (i.name.includes(searchTerm) || (i.spec || '').includes(searchTerm)));
+            const chemItems = inventory.filter(i => i.isChemical);
+
+            const getStatus = (item) => {
+                let expiry = null;
+                if (item.chemExpDate) expiry = new Date(item.chemExpDate);
+                if (!expiry) return { label: '查看批號', color: 'bg-gray-100 text-gray-400' };
+
+                const today = new Date();
+                today.setHours(0,0,0,0);
+                const diffDays = Math.ceil((expiry - today) / (1000 * 60 * 60 * 24));
+
+                if (diffDays < 0) return { label: '已過期', color: 'bg-red-100 text-red-600' };
+                if (diffDays <= 30) return { label: `剩 ${diffDays} 天`, color: 'bg-orange-100 text-orange-600' };
+                return { label: '正常', color: 'bg-green-100 text-green-600' };
+            };
+
+            const handleAddChemical = (item) => {
+                const updated = inventory.map(i => i.id === item.id ? { 
+                    ...i, isChemical: true, chemExpDate: '', chemReminderDate: '' 
+                } : i);
+                setInventory(updated);
+                setIsAdding(false);
+                setSearchTerm('');
+                showNotification(`已將 ${item.name} 納入化學品管理`);
+            };
+
+            const handleUpdateChem = (e) => {
+                e.preventDefault();
+                const fd = new FormData(e.target);
+                const updated = inventory.map(i => i.id === selectedChem.id ? {
+                    ...i,
+                    chemExpDate: fd.get('chemExpDate'),
+                    chemReminderDate: fd.get('chemReminderDate'),
+                    chemNote: fd.get('chemNote')
+                } : i);
+                setInventory(updated);
+                setSelectedChem(null);
+                showNotification('化學品資料已更新');
+            };
+
+            const removeChemicalStatus = (id) => {
+                if(!confirm("確定要取消此產品的化學品列管狀態嗎？")) return;
+                setInventory(prev => prev.map(i => i.id === id ? { ...i, isChemical: false } : i));
+                setSelectedChem(null);
+            };
+
+            // Enhanced History Trace
+            const history = useMemo(() => {
+                if (!selectedChem) return [];
+
+                return transactions
+                    .filter(t =>
+                        t.items.some(ti => {
+                            if (ti.productId === selectedChem.id) return true;
+                            // Fallback logic
+                            const n1 = (ti.name || '').trim().toLowerCase();
+                            const n2 = (selectedChem.name || '').trim().toLowerCase();
+                            const s1 = (ti.spec || '').trim().toLowerCase();
+                            const s2 = (selectedChem.spec || '').trim().toLowerCase();
+                            return n1 === n2 && s1 === s2;
+                        })
+                    )
+                    .map(t => {
+                        const item = t.items.find(ti => {
+                            if (ti.productId === selectedChem.id) return true;
+                            const n1 = (ti.name || '').trim().toLowerCase();
+                            const n2 = (selectedChem.name || '').trim().toLowerCase();
+                            const s1 = (ti.spec || '').trim().toLowerCase();
+                            const s2 = (selectedChem.spec || '').trim().toLowerCase();
+                            return n1 === n2 && s1 === s2;
+                        });
+                        return { ...t, batchInfo: item };
+                    })
+                    .sort((a,b)=> new Date(b.date) - new Date(a.date));
+            }, [selectedChem, transactions]);
+
+            const submitManualTrace = (e) => {
+                e.preventDefault();
+                if(!selectedChem) return;
+
+                const qty = Number(manualTraceData.qty);
+                if(qty <= 0) return alert('數量必須大於 0');
+
+                // Case 1: Updating an existing manual log
+                if (manualTraceData.id) {
+                    const updatedTransactions = transactions.map(t => {
+                        if (t.id === manualTraceData.id) {
+                            return {
+                                ...t,
+                                type: manualTraceData.type,
+                                date: manualTraceData.date,
+                                partner: manualTraceData.partner,
+                                note: manualTraceData.note,
+                                items: t.items.map(i => ({...i, batchNo: manualTraceData.batchNo, qty: qty}))
+                            };
+                        }
+                        return t;
+                    });
+                    
+                    // Logic check: User explicitly said edits/manual logs shouldn't affect inventory by default
+                    if (manualTraceData.updateStock) {
+                        alert("注意：修改模式下目前不支援再次觸發庫存增減，僅更新單據內容。如需調整庫存，請使用盤點功能。");
+                    }
+                    
+                    setTransactions(updatedTransactions);
+                    showNotification("補登紀錄已修改 (庫存未變動)");
+                } 
+                // Case 2: Creating a new manual log
+                else {
+                    // Update Inventory Logic (Optional - Default OFF based on user feedback)
+                    if(manualTraceData.updateStock) {
+                        const updatedInv = inventory.map(i => {
+                            if(i.id === selectedChem.id) {
+                                const newQty = manualTraceData.type === 'IN' ? i.qty + qty : i.qty - qty;
+                                return { ...i, qty: newQty };
+                            }
+                            return i;
+                        });
+                        setInventory(updatedInv);
+                    }
+
+                    const newItem = {
+                        productId: selectedChem.id,
+                        name: selectedChem.name,
+                        spec: selectedChem.spec,
+                        qty: qty,
+                        price: 0,
+                        batchNo: manualTraceData.batchNo || 'MANUAL-LOG',
+                        mfgDate: '',
+                        expDate: ''
+                    };
+
+                    const newTx = {
+                        id: generateId(),
+                        type: manualTraceData.type,
+                        date: manualTraceData.date,
+                        docNo: `LOG-${Date.now().toString().slice(-6)}`,
+                        partner: manualTraceData.partner || '手動補登',
+                        items: [newItem],
+                        total: 0,
+                        note: manualTraceData.note,
+                        isManualLog: true // Flag to identify manual logs
+                    };
+
+                    setTransactions(prev => [newTx, ...prev]);
+                    showNotification(`已新增紀錄${manualTraceData.updateStock ? '(含庫存調整)' : '(僅紀錄，無庫存變動)'}`);
+                }
+
+                setShowTraceModal(false);
+                resetManualForm();
+            };
+
+            const resetManualForm = () => {
+                setManualTraceData({ 
+                    id: null,
+                    type: 'IN', 
+                    date: new Date().toISOString().split('T')[0], 
+                    partner: '', 
+                    batchNo: '', 
+                    qty: 1, 
+                    updateStock: false, 
+                    note: '補登紀錄' 
+                });
+            };
+
+            const handleEditLog = (tx) => {
+                setManualTraceData({
+                    id: tx.id,
+                    type: tx.type,
+                    date: tx.date,
+                    partner: tx.partner,
+                    batchNo: tx.batchInfo.batchNo || '',
+                    qty: tx.batchInfo.qty,
+                    updateStock: false, // Force false on edit to prevent accidental double-counting
+                    note: tx.note || ''
+                });
+                setShowTraceModal(true);
+            };
+
+            const handleDeleteLog = (txId) => {
+                if(!confirm("確定要刪除此補登紀錄嗎？\n(注意：此操作僅刪除紀錄，不會回補/扣除庫存，以防止數據錯亂)")) return;
+                setTransactions(prev => prev.filter(t => t.id !== txId));
+                showNotification("紀錄已刪除");
+            };
+
+            return (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full fade-in">
+                    <div className="lg:col-span-2 macaron-card p-6 flex flex-col h-full">
+                         <div className="flex justify-between items-center mb-6">
+                            <h3 className="font-bold text-gray-700 text-lg flex items-center gap-2">
+                                <i data-lucide="flask-conical" className="text-teal-500"></i> 化學品監控清單
+                            </h3>
+                            <button onClick={() => setIsAdding(true)} className="bg-teal-500 text-white px-4 py-2 rounded-xl font-bold hover:bg-teal-600 shadow-lg shadow-teal-200 flex items-center gap-2">
+                                <i data-lucide="plus"></i> 納入列管
+                            </button>
+                        </div>
+                        
+                        <div className="overflow-auto flex-1 rounded-xl border border-gray-100">
+                             <table className="w-full text-sm text-left macaron-table">
+                                <thead className="sticky top-0 z-10">
+                                    <tr>
+                                        <th className="p-3">品名/規格</th>
+                                        <th className="p-3">狀態</th>
+                                        <th className="p-3">提醒日</th>
+                                        <th className="p-3">最近效期</th>
+                                        <th className="p-3 text-center">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {chemItems.map(item => {
+                                        const status = getStatus(item);
+                                        return (
+                                            <tr key={item.id} className="border-b border-gray-50 hover:bg-teal-50/30 transition">
+                                                <td className="p-3 font-bold text-gray-700">{item.name}<div className="text-xs text-gray-400 font-normal">{item.spec}</div></td>
+                                                <td className="p-3"><span className={`text-xs px-2 py-1 rounded-full font-bold ${status.color}`}>{status.label}</span></td>
+                                                <td className="p-3 text-gray-500">{item.chemReminderDate || '-'}</td>
+                                                <td className="p-3 text-xs text-gray-500">
+                                                    {item.chemExpDate || '多批號'}
+                                                </td>
+                                                <td className="p-3 text-center">
+                                                    <button onClick={() => setSelectedChem(item)} className="p-1.5 bg-teal-100 text-teal-600 rounded-full hover:bg-teal-200"><i data-lucide="eye" className="w-4 h-4"></i></button>
+                                                </td>
+                                            </tr>
+                                        )
+                                    })}
+                                    {chemItems.length === 0 && <tr><td colSpan="5" className="p-8 text-center text-gray-400">尚無列管化學品，請點擊右上方新增</td></tr>}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div className="lg:col-span-1 flex flex-col gap-6">
+                        {isAdding && (
+                            <div className="macaron-card p-6 fade-in border-teal-200 bg-teal-50/50">
+                                <div className="flex justify-between items-center mb-4">
+                                    <h4 className="font-bold text-teal-700">搜尋現有庫存加入</h4>
+                                    <button onClick={() => setIsAdding(false)}><i data-lucide="x" className="w-4 h-4 text-gray-400"></i></button>
+                                </div>
+                                <input className="w-full border border-teal-200 p-2 rounded-xl mb-2 focus:outline-none focus:ring-2 focus:ring-teal-200" placeholder="搜尋產品..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} autoFocus />
+                                <div className="max-h-60 overflow-auto bg-white rounded-xl border border-teal-100 shadow-sm">
+                                    {nonChemItems.map(item => (
+                                        <div key={item.id} onClick={() => handleAddChemical(item)} className="p-3 hover:bg-teal-50 cursor-pointer border-b border-gray-50 text-sm flex justify-between">
+                                            <span>{item.name}</span>
+                                            <span className="text-gray-400 text-xs">{item.spec}</span>
+                                        </div>
+                                    ))}
+                                    {nonChemItems.length === 0 && <div className="p-4 text-center text-gray-400 text-xs">無符合項目</div>}
+                                </div>
+                            </div>
+                        )}
+
+                        {selectedChem && (
+                            <div className="macaron-card p-6 flex-1 flex flex-col fade-in border-teal-200 relative">
+                                <button onClick={() => setSelectedChem(null)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-600"><i data-lucide="x"></i></button>
+                                <h3 className="font-bold text-xl text-gray-700 mb-1">{selectedChem.name}</h3>
+                                <div className="text-xs text-gray-400 mb-4">{selectedChem.spec} | 總庫存: {selectedChem.qty}</div>
+                                
+                                <form onSubmit={handleUpdateChem} className="space-y-3 mb-6 bg-white p-3 rounded-xl border border-teal-100">
+                                    <div className="text-xs font-bold text-teal-600 mb-2 border-b border-teal-50 pb-1">警示設定</div>
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-gray-400 mb-1">最近即將到期日 (Next Exp)</label>
+                                        <input type="date" name="chemExpDate" defaultValue={selectedChem.chemExpDate} className="w-full p-2 border rounded-xl text-sm bg-gray-50" />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-bold text-teal-600 mb-1">提醒檢查日 (Reminder)</label>
+                                        <input type="date" name="chemReminderDate" defaultValue={selectedChem.chemReminderDate} className="w-full p-2 border border-teal-200 rounded-xl text-sm bg-teal-50 focus:bg-white" />
+                                    </div>
+                                    <button type="submit" className="w-full bg-teal-500 text-white py-2 rounded-xl font-bold shadow-md hover:bg-teal-600 text-xs">儲存設定</button>
+                                </form>
+
+                                <div className="border-t border-dashed border-gray-200 pt-4 flex-1 overflow-hidden flex flex-col">
+                                    <div className="flex justify-between items-center mb-2">
+                                        <h4 className="font-bold text-sm text-gray-600 flex items-center gap-2"><i data-lucide="history"></i> 來源追溯 (Trace)</h4>
+                                        <button onClick={() => { resetManualForm(); setShowTraceModal(true); }} className="text-[10px] bg-gray-100 text-gray-600 px-2 py-1 rounded hover:bg-gray-200 border border-gray-200">
+                                            + 補登紀錄
+                                        </button>
+                                    </div>
+                                    <div className="overflow-auto flex-1 bg-gray-50 rounded-xl p-2 space-y-2">
+                                        {history.map(t => (
+                                            <div key={t.id} className={`bg-white p-2 rounded-lg border-l-4 text-xs shadow-sm ${
+                                                t.type === 'IN' ? 'border-green-400' : 
+                                                t.type === 'OUT' ? 'border-orange-400' : 
+                                                'border-red-400'
+                                            }`}>
+                                                <div className="flex justify-between font-bold border-b border-gray-50 pb-1 mb-1">
+                                                    <span className={
+                                                        t.type === 'IN' ? 'text-green-600' : 
+                                                        t.type === 'OUT' ? 'text-orange-500' : 
+                                                        'text-red-500'
+                                                    }>
+                                                        {t.type === 'IN' ? '⬇ 進貨' : t.type === 'OUT' ? '⬆ 出貨' : '⬅ 退貨'}
+                                                    </span>
+                                                    <span className="text-gray-400">{t.date}</span>
+                                                </div>
+                                                <div className="grid grid-cols-2 gap-1 mb-1">
+                                                    <div className="text-gray-500">批號: <span className="font-mono text-black font-bold bg-yellow-50 px-1">{t.batchInfo.batchNo || '無'}</span></div>
+                                                    <div className="text-right font-bold">數量: {t.batchInfo.qty}</div>
+                                                </div>
+                                                
+                                                <div className="flex justify-between items-center mt-2">
+                                                    <div className="flex-1">
+                                                        <button 
+                                                            onClick={() => onPreview(t)} 
+                                                            className="text-[10px] text-blue-500 hover:text-blue-700 hover:underline text-left flex items-center gap-1"
+                                                            title="點擊預覽單據"
+                                                        >
+                                                            <i data-lucide="file-text" className="w-3 h-3"></i> {t.partner} | {t.docNo}
+                                                        </button>
+                                                    </div>
+                                                    <div className="flex gap-1">
+                                                        <button onClick={() => handleEditLog(t)} className="p-1 text-gray-400 hover:text-blue-500 hover:bg-blue-50 rounded" title="修改補登資料">
+                                                            <i data-lucide="pencil" className="w-3 h-3"></i>
+                                                        </button>
+                                                        <button onClick={() => handleDeleteLog(t.id)} className="p-1 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded" title="刪除紀錄 (不扣庫存)">
+                                                            <i data-lucide="trash" className="w-3 h-3"></i>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                        {history.length === 0 && <div className="text-center text-gray-400 py-4 text-xs">尚無相關進出貨紀錄</div>}
+                                    </div>
+                                </div>
+                                <button onClick={() => removeChemicalStatus(selectedChem.id)} className="mt-4 text-xs text-red-400 hover:text-red-600 underline text-center w-full">取消化學品列管</button>
+                            </div>
+                        )}
+
+                        {/* Manual Trace Modal */}
+                        {showTraceModal && selectedChem && (
+                            <div className="fixed inset-0 modal-overlay flex items-center justify-center z-50">
+                                <form onSubmit={submitManualTrace} className="bg-white p-6 rounded-3xl shadow-2xl w-80 fade-in border-4 border-gray-100">
+                                    <h3 className="font-bold text-lg text-gray-700 mb-4 flex items-center gap-2">
+                                        <i data-lucide="clipboard-list"></i> 
+                                        {manualTraceData.id ? '修改補登紀錄' : '手動補登紀錄'}
+                                    </h3>
+                                    
+                                    <div className="space-y-3 mb-4">
+                                        <div className="flex gap-2">
+                                            <select className="flex-1 p-2 border rounded-xl bg-gray-50" value={manualTraceData.type} onChange={e => setManualTraceData({...manualTraceData, type: e.target.value})}>
+                                                <option value="IN">進貨 (IN)</option>
+                                                <option value="OUT">出貨 (OUT)</option>
+                                            </select>
+                                            <input type="date" className="flex-1 p-2 border rounded-xl bg-gray-50" value={manualTraceData.date} onChange={e => setManualTraceData({...manualTraceData, date: e.target.value})} />
+                                        </div>
+                                        <input className="w-full p-2 border rounded-xl" placeholder="對象 (供應商/客戶)" value={manualTraceData.partner} onChange={e => setManualTraceData({...manualTraceData, partner: e.target.value})} required />
+                                        <div className="flex gap-2">
+                                            <input className="w-2/3 p-2 border rounded-xl" placeholder="批號 (選填)" value={manualTraceData.batchNo} onChange={e => setManualTraceData({...manualTraceData, batchNo: e.target.value})} />
+                                            <input type="number" className="w-1/3 p-2 border rounded-xl font-bold text-center" placeholder="數量" min="1" value={manualTraceData.qty} onChange={e => setManualTraceData({...manualTraceData, qty: e.target.value})} required />
+                                        </div>
+                                        <input className="w-full p-2 border rounded-xl text-sm" placeholder="備註 (如: 歷史單據補登)" value={manualTraceData.note} onChange={e => setManualTraceData({...manualTraceData, note: e.target.value})} />
+                                        
+                                        {!manualTraceData.id && (
+                                            <div className="bg-gray-50 p-3 rounded-xl border border-gray-200">
+                                                <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                                    <input type="checkbox" className="w-4 h-4 accent-gray-500" checked={manualTraceData.updateStock} onChange={e => setManualTraceData({...manualTraceData, updateStock: e.target.checked})} />
+                                                    <span className="font-bold text-gray-500">同時調整庫存數量?</span>
+                                                </label>
+                                                <p className="text-[10px] text-gray-400 mt-1 pl-6">
+                                                    預設為不勾選 (僅補文件)。<br/>
+                                                    若勾選，將會直接異動現有庫存。
+                                                </p>
+                                            </div>
+                                        )}
+                                        {manualTraceData.id && (
+                                            <div className="text-[10px] text-blue-500 bg-blue-50 p-2 rounded-lg">
+                                                <i data-lucide="info" className="w-3 h-3 inline mr-1"></i>
+                                                修改模式：僅更新單據文字內容，不會再次觸發庫存增減。
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="flex justify-end gap-3">
+                                        <button type="button" onClick={() => setShowTraceModal(false)} className="px-4 py-2 text-gray-400 hover:bg-gray-50 rounded-xl">取消</button>
+                                        <button type="submit" className="px-4 py-2 bg-gray-600 text-white rounded-xl hover:bg-gray-700 font-bold">
+                                            {manualTraceData.id ? '儲存變更' : '確認補登'}
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        const InboundView = ({ inventory, setInventory, transactions, setTransactions, suppliers, setSuppliers, onPreview }) => {
+            const [mode, setMode] = useState('existing');
+            const [cart, setCart] = useState([]);
+            const [supplierName, setSupplierName] = useState('');
+            const [inboundDate, setInboundDate] = useState(new Date().toISOString().split('T')[0]);
+            const [inboundNote, setInboundNote] = useState('');
+            const [itemSearch, setItemSearch] = useState('');
+            
+            const [currentItem, setCurrentItem] = useState({ 
+                name: '', spec: '', cost: 0, qty: 1, retail: 0, 
+                batchNo: '', mfgDate: '', expDate: '' 
+            });
+
+            const [editModalOpen, setEditModalOpen] = useState(false);
+            const [editingTx, setEditingTx] = useState(null);
+
+            const searchResults = itemSearch ? inventory.filter(i => (i.name || '').includes(itemSearch)) : [];
+
+            const prepAddToCart = (item) => {
+                setCurrentItem({
+                    id: item.id,
+                    name: item.name,
+                    spec: item.spec,
+                    cost: item.avgCost,
+                    qty: 1,
+                    retail: item.retailPrice,
+                    batchNo: '',
+                    mfgDate: inboundDate,
+                    expDate: '',
+                    type: 'existing'
+                });
+                setItemSearch(''); 
+            };
+
+            const confirmAddItem = () => {
+                if(!currentItem.name) return;
+                
+                const itemId = currentItem.type === 'existing' ? currentItem.id : generateId();
+                const prodId = currentItem.type === 'existing' ? currentItem.id : 'NEW_' + generateId();
+
+                setCart([...cart, {
+                    id: itemId,
+                    productId: prodId,
+                    name: currentItem.name,
+                    spec: currentItem.spec,
+                    inboundQty: Number(currentItem.qty),
+                    inboundCost: Number(currentItem.cost),
+                    retailPrice: Number(currentItem.retail),
+                    batchNo: currentItem.batchNo || `BATCH-${Date.now().toString().substr(-6)}`, 
+                    mfgDate: currentItem.mfgDate,
+                    expDate: currentItem.expDate,
+                    type: currentItem.type
+                }]);
+                
+                setCurrentItem({ name: '', spec: '', cost: 0, qty: 1, retail: 0, batchNo: '', mfgDate: '', expDate: '' });
+                if(mode === 'existing') setItemSearch(''); 
+            };
+
+            const submitInbound = () => {
+                if(cart.length === 0) return alert('進貨清單為空');
+                if(!supplierName) return alert('請輸入供應商名稱');
+
+                const trimmedSup = supplierName.trim();
+                const supExists = suppliers.find(s => s.name === trimmedSup);
+                
+                if (!supExists && trimmedSup) {
+                    const newSupplier = {
+                        id: generateId(),
+                        name: trimmedSup,
+                        contact: '',
+                        phone: ''
+                    };
+                    setSuppliers(prev => [...prev, newSupplier]);
+                }
+
+                const newTx = {
+                    id: generateId(),
+                    type: 'IN',
+                    date: inboundDate,
+                    docNo: `IN-${Date.now()}`,
+                    partner: supplierName,
+                    items: cart.map(c => ({
+                        productId: c.productId,
+                        name: c.name,
+                        spec: c.spec,
+                        qty: c.inboundQty,
+                        price: c.inboundCost,
+                        batchNo: c.batchNo,
+                        mfgDate: c.mfgDate,
+                        expDate: c.expDate
+                    })),
+                    total: cart.reduce((acc, c) => acc + (c.inboundQty * c.inboundCost), 0),
+                    note: inboundNote || '手動進貨單'
+                };
+
+                setInventory(prevInventory => {
+                    let updatedInventory = JSON.parse(JSON.stringify(prevInventory));
+                    cart.forEach(c => {
+                        let idx = -1;
+                        if (c.type === 'existing') {
+                            idx = updatedInventory.findIndex(i => i.id === c.productId);
+                        } else {
+                            idx = updatedInventory.findIndex(i => i.name === c.name && i.spec === c.spec);
+                        }
+
+                        if(idx >= 0) {
+                            const item = updatedInventory[idx];
+                            const oldTotalVal = item.qty * item.avgCost;
+                            const newTotalVal = oldTotalVal + (c.inboundQty * c.inboundCost);
+                            const newTotalQty = item.qty + c.inboundQty;
+                            
+                            let nextExp = item.chemExpDate;
+                            if (c.expDate) {
+                                if (!nextExp || new Date(c.expDate) < new Date(nextExp)) {
+                                    nextExp = c.expDate;
+                                }
+                            }
+
+                            updatedInventory[idx] = { 
+                                ...item, 
+                                qty: newTotalQty, 
+                                avgCost: newTotalVal / newTotalQty,
+                                chemExpDate: nextExp 
+                            };
+                        } else {
+                            updatedInventory.push({
+                                id: c.type === 'new' ? c.productId : generateId(),
+                                name: c.name,
+                                spec: c.spec,
+                                qty: c.inboundQty,
+                                avgCost: c.inboundCost,
+                                retailPrice: c.retailPrice,
+                                supplier: supplierName,
+                                location: '未分類',
+                                chemExpDate: c.expDate 
+                            });
+                        }
+                    });
+                    return updatedInventory;
+                });
+
+                setTransactions([newTx, ...transactions]);
+                setCart([]);
+                setSupplierName('');
+                setInboundNote('');
+                alert('進貨單已建立，庫存與批號資料已更新！');
+            };
+
+            const previewCurrent = () => {
+                if (cart.length === 0) return alert('清單為空');
+                const total = cart.reduce((acc, c) => acc + (c.inboundQty * c.inboundCost), 0);
+                const mockTx = {
+                    id: 'PREVIEW',
+                    type: 'IN',
+                    date: inboundDate,
+                    docNo: '進貨單(預覽)',
+                    partner: supplierName || '未填供應商',
+                    items: cart.map(c => ({ ...c, qty: c.inboundQty, price: c.inboundCost })),
+                    total: total,
+                    note: inboundNote || '預覽模式'
+                };
+                onPreview(mockTx);
+            };
+
+            const handleVoid = (tx) => {
+                if (!confirm(`確定要作廢進貨單 ${tx.docNo} 嗎？\n\n注意：這將會扣除庫存，若庫存不足將無法作廢。`)) return;
+
+                const inventoryMap = new Map(inventory.map(i => [i.id, i]));
+                let canVoid = true;
+                let errorMsg = '';
+
+                for (const item of tx.items) {
+                    const invItem = inventoryMap.get(item.productId);
+                    if (!invItem) {
+                        const altItem = inventory.find(i => i.name === item.name && i.spec === item.spec);
+                        if (!altItem || altItem.qty < item.qty) {
+                             canVoid = false;
+                             errorMsg = `商品異常或庫存不足：${item.name}`;
+                             break;
+                        }
+                    } else if (invItem.qty < item.qty) {
+                        canVoid = false;
+                        errorMsg = `庫存不足：${item.name} (現有 ${invItem.qty}, 需扣除 ${item.qty})`;
+                        break;
+                    }
+                }
+
+                if (!canVoid) {
+                    alert(`作廢失敗！\n${errorMsg}\n\n原因：部分商品可能已售出，導致庫存不足以扣回。`);
+                    return;
+                }
+
+                const newInventory = inventory.map(inv => {
+                    let txItem = tx.items.find(t => t.productId === inv.id);
+                    if (!txItem) {
+                        txItem = tx.items.find(t => t.name === inv.name && t.spec === inv.spec);
+                    }
+                    if (txItem) {
+                        return { ...inv, qty: inv.qty - txItem.qty };
+                    }
+                    return inv;
+                });
+
+                setInventory(newInventory);
+                setTransactions(prev => prev.filter(t => t.id !== tx.id));
+                alert(`單據 ${tx.docNo} 已作廢，庫存已回扣。`);
+            };
+
+            const openEditModal = (tx) => {
+                setEditingTx(tx);
+                setEditModalOpen(true);
+            };
+
+            const saveEditMetadata = (e) => {
+                e.preventDefault();
+                const formData = new FormData(e.target);
+                
+                const updatedTx = {
+                    ...editingTx,
+                    date: formData.get('date'),
+                    partner: formData.get('partner'),
+                    note: formData.get('note')
+                };
+
+                setTransactions(prev => prev.map(t => t.id === updatedTx.id ? updatedTx : t));
+                setEditModalOpen(false);
+                setEditingTx(null);
+                alert('單據資訊已更新 (不影響庫存)');
+            };
+
+            const exportInboundHistory = () => {
+                const inTx = transactions.filter(t => t.type === 'IN');
+                const data = [];
+                inTx.forEach(t => {
+                    t.items.forEach(i => {
+                        data.push({
+                            '單號': t.docNo,
+                            '進貨日期': t.date,
+                            '供應商': t.partner,
+                            '品名': i.name,
+                            '規格': i.spec,
+                            '批號': i.batchNo || '',
+                            '製造日期': i.mfgDate || '',
+                            '有效日期': i.expDate || '',
+                            '進貨數量': i.qty,
+                            '進貨單價': i.price,
+                            '小計': i.qty * i.price,
+                            '備註': t.note
+                        });
+                    });
+                });
+                const ws = XLSX.utils.json_to_sheet(data);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "進貨總明細");
+                XLSX.writeFile(wb, `林楊五金_進貨明細_${new Date().toISOString().split('T')[0]}.xlsx`);
+            };
+
+            return (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full fade-in">
+                    <div className="lg:col-span-2 macaron-card p-6 flex flex-col overflow-auto">
+                        <h3 className="font-bold mb-4 text-gray-700 flex items-center gap-2"><i data-lucide="container"></i> 建立進貨單 (含批號管理)</h3>
+                        
+                        <div className="grid grid-cols-3 gap-4 mb-6">
+                            <div className="col-span-1">
+                                <label className="block text-xs font-bold mb-1 text-gray-400">供應商名稱</label>
+                                <input list="suppliersList" className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-purple-100" value={supplierName} onChange={e => setSupplierName(e.target.value)} placeholder="選擇或輸入..." />
+                                <datalist id="suppliersList">{suppliers.map(s => <option key={s.id} value={s.name} />)}</datalist>
+                                <div className="text-[10px] text-purple-400 mt-1 pl-1">*若輸入新名稱，將自動新增至供應商名單</div>
+                            </div>
+                            <div className="col-span-1">
+                                <label className="block text-xs font-bold mb-1 text-gray-400">進貨日期</label>
+                                <input type="date" className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-purple-100" value={inboundDate} onChange={e => setInboundDate(e.target.value)} />
+                            </div>
+                            <div className="col-span-1">
+                                <label className="block text-xs font-bold mb-1 text-gray-400">備註 (發票/貨運號)</label>
+                                <input className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-purple-100" value={inboundNote} onChange={e => setInboundNote(e.target.value)} placeholder="選填..." />
+                            </div>
+                        </div>
+
+                        <div className="bg-purple-50 p-5 rounded-2xl mb-4 border border-purple-100">
+                            <div className="flex gap-4 mb-4 border-b border-purple-200 pb-2">
+                                <button onClick={() => { setMode('existing'); setCurrentItem({...currentItem, type: 'existing', name: ''}); }} className={`font-bold pb-1 text-sm ${mode === 'existing' ? 'text-purple-600 border-b-2 border-purple-500' : 'text-purple-300'}`}>補貨 (現有產品)</button>
+                                <button onClick={() => { setMode('new'); setCurrentItem({...currentItem, type: 'new', name: ''}); }} className={`font-bold pb-1 text-sm ${mode === 'new' ? 'text-purple-600 border-b-2 border-purple-500' : 'text-purple-300'}`}>新品建檔</button>
+                            </div>
+
+                            {/* Search Area for Existing */}
+                            {mode === 'existing' && !currentItem.name && (
+                                <div className="relative">
+                                    <input className="w-full border border-purple-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-purple-300" value={itemSearch} onChange={e => setItemSearch(e.target.value)} placeholder="搜尋現有產品名稱..." autoFocus />
+                                    {searchResults.length > 0 && (
+                                        <div className="absolute top-full left-0 w-full bg-white border border-purple-100 shadow-lg max-h-48 overflow-auto z-50 rounded-xl mt-1">
+                                            {searchResults.map(item => (
+                                                <div key={item.id} onClick={() => prepAddToCart(item)} className="p-3 hover:bg-purple-50 cursor-pointer flex justify-between text-sm">
+                                                    <span>{item.name} - {item.spec}</span>
+                                                    <span className="text-gray-400">存: {item.qty} | ${formatCurrency(item.avgCost)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Input Form */}
+                            {(mode === 'new' || (mode === 'existing' && currentItem.name)) && (
+                                <div className="grid grid-cols-4 gap-3 animate-pulse-once">
+                                    <div className="col-span-2">
+                                        <label className="block text-xs font-bold mb-1 text-gray-500">產品名稱</label>
+                                        <input className="border border-purple-200 p-2.5 rounded-xl w-full bg-white" 
+                                            value={currentItem.name} 
+                                            onChange={e => setCurrentItem({...currentItem, name: e.target.value})} 
+                                            readOnly={mode==='existing'} 
+                                            placeholder="產品名稱"
+                                        />
+                                    </div>
+                                    <div className="col-span-2">
+                                        <label className="block text-xs font-bold mb-1 text-gray-500">規格</label>
+                                        <input className="border border-purple-200 p-2.5 rounded-xl w-full bg-white" 
+                                            value={currentItem.spec} 
+                                            onChange={e => setCurrentItem({...currentItem, spec: e.target.value})} 
+                                            readOnly={mode==='existing'} 
+                                        />
+                                    </div>
+                                    
+                                    <div className="col-span-1">
+                                        <label className="block text-xs font-bold mb-1 text-purple-600">數量</label>
+                                        <input type="number" className="border border-purple-200 p-2.5 rounded-xl w-full bg-white font-bold" value={currentItem.qty} onChange={e => setCurrentItem({...currentItem, qty: e.target.value})} />
+                                    </div>
+                                    <div className="col-span-1">
+                                        <label className="block text-xs font-bold mb-1 text-purple-600">成本</label>
+                                        <input type="number" className="border border-purple-200 p-2.5 rounded-xl w-full bg-white" value={currentItem.cost} onChange={e => setCurrentItem({...currentItem, cost: e.target.value})} />
+                                    </div>
+                                    <div className="col-span-1">
+                                         <label className="block text-xs font-bold mb-1 text-blue-500">售價</label>
+                                         <input type="number" className="border border-purple-200 p-2.5 rounded-xl w-full bg-white" value={currentItem.retail} onChange={e => setCurrentItem({...currentItem, retail: e.target.value})} />
+                                    </div>
+                                    <div className="col-span-1 flex items-end">
+                                         {mode === 'existing' && <button onClick={() => setCurrentItem({name: '', spec: '', cost: 0, qty: 1, retail: 0, batchNo: '', mfgDate: '', expDate: ''})} className="text-xs text-gray-400 underline mb-3 ml-2">重選</button>}
+                                    </div>
+
+                                    {/* Batch Info Row */}
+                                    <div className="col-span-4 grid grid-cols-3 gap-3 border-t border-purple-200 pt-3 mt-1">
+                                        <div>
+                                            <label className="block text-[10px] font-bold mb-1 text-teal-600">批號 (Batch No)</label>
+                                            <input className="border border-teal-200 p-2 rounded-xl w-full bg-teal-50 focus:bg-white text-sm" placeholder="未填則自動生成" value={currentItem.batchNo} onChange={e => setCurrentItem({...currentItem, batchNo: e.target.value})} />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold mb-1 text-gray-500">製造日期 (Mfg)</label>
+                                            <input type="date" className="border border-gray-200 p-2 rounded-xl w-full bg-white text-sm" value={currentItem.mfgDate} onChange={e => setCurrentItem({...currentItem, mfgDate: e.target.value})} />
+                                        </div>
+                                        <div>
+                                            <label className="block text-[10px] font-bold mb-1 text-gray-500">有效日期 (Exp)</label>
+                                            <input type="date" className="border border-gray-200 p-2 rounded-xl w-full bg-white text-sm" value={currentItem.expDate} onChange={e => setCurrentItem({...currentItem, expDate: e.target.value})} />
+                                        </div>
+                                    </div>
+
+                                    <button onClick={confirmAddItem} className="col-span-4 bg-purple-400 text-white py-2 rounded-xl hover:bg-purple-500 shadow-md mt-2 font-bold">
+                                        加入進貨清單
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex-1 overflow-auto rounded-xl border border-gray-100">
+                            <table className="w-full text-sm text-left macaron-table">
+                                <thead className="sticky top-0 z-10">
+                                    <tr>
+                                        <th className="p-2">類型</th>
+                                        <th className="p-2">品名/批號</th>
+                                        <th className="p-2 text-right">數量</th>
+                                        <th className="p-2 text-right">成本</th>
+                                        <th className="p-2 text-right">小計</th>
+                                        <th className="p-2 text-center"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {cart.map((c, idx) => (
+                                        <tr key={idx} className="border-b border-gray-50">
+                                            <td className="p-2"><span className={`text-xs px-2 py-0.5 rounded-full ${c.type === 'new' ? 'bg-green-100 text-green-600' : 'bg-blue-100 text-blue-600'}`}>{c.type === 'new' ? '新' : '補'}</span></td>
+                                            <td className="p-2">
+                                                <div className="font-bold text-gray-700">{c.name}</div>
+                                                <div className="text-xs text-gray-400 font-normal">{c.spec}</div>
+                                                <div className="text-[10px] text-teal-600 mt-0.5">批: {c.batchNo || 'Auto'}</div>
+                                            </td>
+                                            <td className="p-2 text-right">{c.inboundQty}</td>
+                                            <td className="p-2 text-right">{c.inboundCost}</td>
+                                            <td className="p-2 text-right text-gray-600">{formatCurrency(c.inboundQty * c.inboundCost)}</td>
+                                            <td className="p-2 text-center">
+                                                <button 
+                                                    onClick={() => setCart(cart.filter((_, i) => i !== idx))} 
+                                                    className="btn-delete p-2 text-red-300 hover:text-red-500 rounded-full" 
+                                                    title="移除此項"
+                                                >
+                                                    <i data-lucide="trash-2" className="w-5 h-5"></i>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        
+                        <div className="mt-4 flex justify-between items-center pt-4">
+                            <div className="text-lg font-bold text-gray-600">總計: <span className="text-purple-500">{formatCurrency(cart.reduce((acc, c) => acc + (c.inboundQty * c.inboundCost), 0))}</span></div>
+                            <div className="flex gap-3">
+                                <button onClick={previewCurrent} className="bg-white border border-purple-200 text-purple-500 px-6 py-3 rounded-2xl hover:bg-purple-50 font-bold flex items-center gap-2">
+                                    <i data-lucide="printer" className="w-4 h-4"></i> 預覽
+                                </button>
+                                <button onClick={submitInbound} className="bg-purple-400 text-white px-8 py-3 rounded-2xl hover:bg-purple-500 font-bold shadow-lg shadow-purple-200 transition transform active:scale-95">確認進貨</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="lg:col-span-1 macaron-card p-6 h-full overflow-auto flex flex-col">
+                        <div className="flex justify-between items-center mb-4">
+                            <h4 className="font-bold text-gray-700 flex items-center gap-2"><i data-lucide="history"></i> 近期進貨</h4>
+                            <button onClick={exportInboundHistory} className="text-xs bg-green-100 text-green-700 px-3 py-1.5 rounded-full font-bold hover:bg-green-200 flex items-center gap-1" title="匯出所有進貨明細">
+                                <i data-lucide="sheet" className="w-3 h-3"></i> 匯出
+                            </button>
+                        </div>
+                        <div className="space-y-3">
+                            {transactions.filter(t => t.type === 'IN').map(t => (
+                                <div key={t.id} className="border border-gray-100 p-4 rounded-2xl text-sm hover:shadow-md transition bg-gray-50/50">
+                                    <div className="flex justify-between font-bold mb-1">
+                                        <span className="text-purple-500">{t.docNo}</span>
+                                        <span className="text-gray-400 font-normal text-xs">{t.date}</span>
+                                    </div>
+                                    <div className="text-gray-600">{t.partner}</div>
+                                    {t.note && <div className="text-xs bg-purple-50 text-purple-600 px-2 py-1 rounded inline-block mt-1">{t.note}</div>}
+                                    <div className="flex justify-between text-xs text-gray-400 mt-2 items-center">
+                                        <span>{t.items.length} 項目</span>
+                                        <div className="flex items-center gap-2">
+                                            <span className="font-bold text-gray-600">{formatCurrency(t.total)}</span>
+                                            <button onClick={() => onPreview(t)} className="p-1.5 bg-purple-100 text-purple-600 rounded-full hover:bg-purple-200" title="列印">
+                                                <i data-lucide="printer" className="w-3 h-3"></i>
+                                            </button>
+                                            <button onClick={() => openEditModal(t)} className="p-1.5 bg-blue-100 text-blue-600 rounded-full hover:bg-blue-200" title="修改資料">
+                                                <i data-lucide="edit-3" className="w-3 h-3"></i>
+                                            </button>
+                                            <button onClick={() => handleVoid(t)} className="p-1.5 bg-red-100 text-red-600 rounded-full hover:bg-red-200" title="作廢 (扣庫存)">
+                                                <i data-lucide="x-circle" className="w-3 h-3"></i>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
+                    {editModalOpen && editingTx && (
+                        <div className="fixed inset-0 modal-overlay flex items-center justify-center z-50">
+                            <form onSubmit={saveEditMetadata} className="bg-white p-6 rounded-3xl shadow-2xl w-[500px] fade-in border-4 border-blue-50 flex flex-col max-h-[90vh]">
+                                <div className="flex justify-between items-center mb-6 border-b border-gray-100 pb-2">
+                                    <h3 className="text-xl font-bold text-blue-500 flex items-center gap-2"><i data-lucide="edit-3"></i> 修改單據資料</h3>
+                                    <div className="text-xs bg-green-100 text-green-700 px-3 py-1 rounded-full font-bold flex items-center gap-1">
+                                        <i data-lucide="shield-check" className="w-3 h-3"></i> 安全模式
+                                    </div>
+                                </div>
+                                
+                                <div className="space-y-4 mb-6">
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 mb-1">進貨日期</label>
+                                            <input type="date" name="date" defaultValue={editingTx.date} className="w-full border p-2 rounded-xl bg-white focus:ring-2 focus:ring-blue-100 outline-none" required />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 mb-1">供應商</label>
+                                            <input name="partner" defaultValue={editingTx.partner} className="w-full border p-2 rounded-xl bg-white focus:ring-2 focus:ring-blue-100 outline-none" required />
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">備註</label>
+                                        <input name="note" defaultValue={editingTx.note} className="w-full border p-2 rounded-xl bg-white focus:ring-2 focus:ring-blue-100 outline-none" />
+                                    </div>
+                                </div>
+
+                                <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 flex-1 overflow-auto min-h-[150px]">
+                                    <div className="flex justify-between items-center mb-2">
+                                        <label className="text-xs font-bold text-gray-500">包含商品 (唯讀/鎖定)</label>
+                                        <span className="text-[10px] text-gray-400">為確保庫存正確，禁止修改明細</span>
+                                    </div>
+                                    <div className="space-y-2 opacity-60">
+                                        {editingTx.items.map((item, idx) => (
+                                            <div key={idx} className="flex justify-between text-sm bg-white p-2 rounded border border-gray-100">
+                                                <span>{item.name}</span>
+                                                <div className="flex gap-2">
+                                                    <span className="text-[10px] bg-gray-100 px-1 rounded pt-0.5">批:{item.batchNo || '無'}</span>
+                                                    <span>x{item.qty}</span>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="flex justify-end gap-3 mt-6 pt-4 border-t border-gray-100">
+                                    <button type="button" onClick={() => setEditModalOpen(false)} className="px-5 py-2 text-gray-400 hover:bg-gray-50 rounded-xl">取消</button>
+                                    <button type="submit" className="px-6 py-2 bg-blue-500 text-white rounded-xl hover:bg-blue-600 shadow-lg shadow-blue-200 font-bold">儲存變更</button>
+                                </div>
+                            </form>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const ReturnView = ({ transactions, setTransactions, inventory, setInventory, suppliers, onPreview }) => {
+            const [supplierName, setSupplierName] = useState('');
+            const [itemSearch, setItemSearch] = useState('');
+            const [cart, setCart] = useState([]);
+            const [returnDate, setReturnDate] = useState(new Date().toISOString().split('T')[0]);
+            const [supSearch, setSupSearch] = useState('');
+            const [showSupList, setShowSupList] = useState(false);
+            const [historySearch, setHistorySearch] = useState('');
+            
+            const filteredSuppliers = suppliers.filter(s => s.name.includes(supplierName));
+            const searchResults = itemSearch ? inventory.filter(i => (i.name || '').includes(itemSearch) && i.qty > 0) : [];
+
+            const addToCart = (item) => {
+                if (cart.find(c => c.productId === item.id)) return;
+                setCart([...cart, { ...item, productId: item.id, returnQty: 1, returnPrice: item.avgCost }]);
+                setItemSearch('');
+            };
+
+            const submitReturn = () => {
+                if(cart.length === 0) return alert('清單為空');
+                if(!supplierName) return alert('請選擇供應商');
+                for (let item of cart) {
+                    const currentInv = inventory.find(i => i.id === item.productId);
+                    if (!currentInv || currentInv.qty < item.returnQty) return alert(`庫存不足: ${item.name}`);
+                }
+                const total = cart.reduce((acc, item) => acc + (item.returnQty * item.returnPrice), 0);
+                const newTx = {
+                    id: generateId(),
+                    type: 'RETURN',
+                    date: returnDate,
+                    docNo: `RT-${Date.now()}`,
+                    partner: supplierName,
+                    items: cart.map(c => ({ productId: c.productId, name: c.name, spec: c.spec, qty: c.returnQty, price: c.returnPrice })),
+                    total: total,
+                    note: '退貨給供應商'
+                };
+                const newInventory = inventory.map(item => {
+                    const cartItem = cart.find(c => c.productId === item.id);
+                    return cartItem ? { ...item, qty: item.qty - cartItem.returnQty } : item;
+                });
+                setInventory(newInventory);
+                setTransactions([newTx, ...transactions]);
+                setCart([]);
+                setSupplierName('');
+                alert('退貨單已建立');
+            };
+
+            const previewCurrent = () => {
+                if (cart.length === 0) return alert('清單為空');
+                const total = cart.reduce((acc, item) => acc + (item.returnQty * item.returnPrice), 0);
+                const mockTx = {
+                    id: 'PREVIEW',
+                    type: 'RETURN',
+                    date: returnDate,
+                    docNo: '退貨單(預覽)',
+                    partner: supplierName || '未填供應商',
+                    items: cart.map(c => ({ ...c, qty: c.returnQty, price: c.returnPrice })),
+                    total: total,
+                    note: '預覽模式'
+                };
+                onPreview(mockTx);
+            };
+
+            const handleEditReturn = (tx) => {
+                if(!confirm('修改將會先刪除此單據並回補庫存，並將內容帶回填寫區，確定嗎？')) return;
+                const restoredInventory = [...inventory];
+                tx.items.forEach(item => {
+                    const invItem = restoredInventory.find(i => i.id === item.productId);
+                    if(invItem) invItem.qty += item.qty; 
+                });
+                setInventory(restoredInventory);
+                setTransactions(transactions.filter(t => t.id !== tx.id));
+                const cartItems = tx.items.map(i => ({
+                    ...i,
+                    returnQty: i.qty,
+                    returnPrice: i.price,
+                    ...(inventory.find(inv => inv.id === i.productId) || {}) 
+                }));
+                setCart(cartItems);
+                setSupplierName(tx.partner);
+                setReturnDate(tx.date);
+            };
+
+            const handleDeleteReturn = (tx) => {
+                if(!confirm('確定作廢此退貨單？庫存將會回補。')) return;
+                const restoredInventory = [...inventory];
+                tx.items.forEach(item => {
+                    const invItem = restoredInventory.find(i => i.id === item.productId);
+                    if(invItem) invItem.qty += item.qty;
+                });
+                setInventory(restoredInventory);
+                setTransactions(transactions.filter(t => t.id !== tx.id));
+            };
+
+            const filteredHistory = transactions.filter(t => t.type === 'RETURN' && t.partner.includes(historySearch));
+
+            return (
+                 <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full fade-in">
+                    <div className="lg:col-span-2 macaron-card p-6 flex flex-col">
+                        <h3 className="font-bold mb-4 text-red-400 flex items-center gap-2"><i data-lucide="undo-2"></i> 退貨單作業 (RT)</h3>
+                        
+                        <div className="grid grid-cols-2 gap-4 mb-4">
+                            <div className="relative">
+                                <label className="block text-xs font-bold mb-1 text-gray-400">退貨對象 (供應商搜尋)</label>
+                                <input 
+                                    className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-red-100" 
+                                    value={supplierName} 
+                                    onChange={e => {
+                                        setSupplierName(e.target.value);
+                                        setShowSupList(true);
+                                    }}
+                                    onFocus={() => setShowSupList(true)}
+                                    placeholder="輸入名稱搜尋..." 
+                                />
+                                {showSupList && filteredSuppliers.length > 0 && (
+                                    <div className="absolute top-full left-0 w-full bg-white border border-red-100 shadow-xl max-h-48 overflow-auto z-50 rounded-xl mt-1">
+                                        {filteredSuppliers.map(s => (
+                                            <div 
+                                                key={s.id} 
+                                                onClick={() => {
+                                                    setSupplierName(s.name);
+                                                    setShowSupList(false);
+                                                }} 
+                                                className="p-3 hover:bg-red-50 cursor-pointer text-sm"
+                                            >
+                                                {s.name}
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold mb-1 text-gray-400">日期</label>
+                                <input type="date" className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-red-100" value={returnDate} onChange={e => setReturnDate(e.target.value)} />
+                            </div>
+                        </div>
+
+                        <div className="mb-4 relative">
+                             <input className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-red-100" value={itemSearch} onChange={e => setItemSearch(e.target.value)} placeholder="搜尋庫存產品..." />
+                             {searchResults.length > 0 && (
+                                <div className="absolute top-full left-0 w-full bg-white border border-red-100 shadow-xl max-h-48 overflow-auto z-50 rounded-xl mt-1">
+                                    {searchResults.map(item => (
+                                        <div key={item.id} onClick={() => addToCart(item)} className="p-3 hover:bg-red-50 cursor-pointer flex justify-between text-sm">
+                                            <span>{item.name} - {item.spec}</span>
+                                            <span className="text-gray-400">存: {item.qty} | ${Number(item.avgCost).toFixed(0)}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex-1 overflow-auto border border-gray-100 rounded-xl mb-4">
+                             <table className="w-full text-sm text-left macaron-table">
+                                <thead className="sticky top-0 z-10">
+                                    <tr>
+                                        <th className="p-3">品名</th>
+                                        <th className="p-3 text-right">退貨數</th>
+                                        <th className="p-3 text-right">退貨價</th>
+                                        <th className="p-3 text-right">小計</th>
+                                        <th className="p-3 text-center"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {cart.map((item, idx) => (
+                                        <tr key={idx} className="border-b border-gray-50">
+                                            <td className="p-3 font-bold text-gray-700">{item.name}</td>
+                                            <td className="p-3 text-right"><input type="number" min="1" className="w-16 p-1 text-right rounded bg-gray-50 table-input" value={item.returnQty} onChange={e => { const nc = [...cart]; nc[idx].returnQty = Number(e.target.value); setCart(nc); }} /></td>
+                                            <td className="p-3 text-right"><input type="number" className="w-20 p-1 text-right rounded bg-gray-50 table-input" value={item.returnPrice} onChange={e => { const nc = [...cart]; nc[idx].returnPrice = Number(e.target.value); setCart(nc); }} /></td>
+                                            <td className="p-3 text-right text-gray-600">{formatCurrency(item.returnQty * item.returnPrice)}</td>
+                                            <td className="p-3 text-center">
+                                                <button 
+                                                    onClick={() => setCart(cart.filter((_, i) => i !== idx))} 
+                                                    className="btn-delete p-2 text-red-300 hover:text-red-500 rounded-full" 
+                                                    title="移除此項"
+                                                >
+                                                    <i data-lucide="trash-2" className="w-5 h-5"></i>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                        <div className="flex gap-3">
+                             <button onClick={previewCurrent} className="bg-white border border-red-200 text-red-500 px-6 py-3 rounded-2xl hover:bg-red-50 font-bold flex items-center gap-2">
+                                <i data-lucide="printer" className="w-4 h-4"></i> 預覽
+                            </button>
+                            <button onClick={submitReturn} className="flex-1 bg-red-400 text-white py-3 rounded-2xl font-bold hover:bg-red-500 shadow-lg shadow-red-200 transition transform active:scale-95">確認退貨</button>
+                        </div>
+                    </div>
+
+                    <div className="lg:col-span-1 macaron-card p-6 h-full flex flex-col">
+                        <div className="flex justify-between items-center mb-4">
+                            <h3 className="font-bold text-gray-700 flex items-center gap-2"><i data-lucide="file-clock"></i> 歷史紀錄</h3>
+                        </div>
+                        <div className="mb-4">
+                            <input 
+                                className="w-full border border-gray-200 p-2 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-red-100" 
+                                placeholder="搜尋供應商名稱..." 
+                                value={historySearch}
+                                onChange={e => setHistorySearch(e.target.value)}
+                            />
+                        </div>
+                        <div className="overflow-auto flex-1">
+                            {filteredHistory.map(t => (
+                                <div key={t.id} className="border-b border-gray-100 py-3 last:border-0 hover:bg-gray-50 rounded-xl px-2 transition">
+                                    <div className="flex justify-between"><span className="text-red-400 font-bold text-xs bg-red-50 px-2 py-0.5 rounded">{t.docNo}</span><span className="text-xs text-gray-400">{t.date}</span></div>
+                                    <div className="text-sm font-bold mt-1 text-gray-600">{t.partner}</div>
+                                    <div className="text-xs text-gray-400 mt-1">{formatCurrency(t.total)}</div>
+                                    <div className="flex gap-2 mt-2">
+                                        <button onClick={() => onPreview(t)} className="text-xs bg-purple-100 text-purple-600 px-3 py-1 rounded-full hover:bg-purple-200 flex items-center gap-1">
+                                            <i data-lucide="printer" className="w-3 h-3"></i> 列印
+                                        </button>
+                                        <button onClick={() => handleEditReturn(t)} className="text-xs bg-blue-100 text-blue-500 px-3 py-1 rounded-full hover:bg-blue-200">修改</button>
+                                        <button onClick={() => handleDeleteReturn(t)} className="text-xs bg-red-100 text-red-500 px-3 py-1 rounded-full hover:bg-red-200">作廢</button>
+                                    </div>
+                                </div>
+                            ))}
+                            {filteredHistory.length === 0 && <div className="text-center text-gray-300 text-sm py-4">查無紀錄</div>}
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const InventoryView = ({ inventory, setInventory }) => {
+            const [searchTerm, setSearchTerm] = useState('');
+            const [editItem, setEditItem] = useState(null);
+            const [unboxItem, setUnboxItem] = useState(null);
+
+            const handleDelete = (id) => {
+                const item = inventory.find(i => i.id === id);
+                if (item.qty > 0) {
+                    if (!confirm(`警告：此項目 (${item.name}) 尚有庫存 ${item.qty}。確定要刪除嗎？`)) return;
+                } else {
+                    if (!confirm(`確定要刪除 ${item.name} 嗎？`)) return;
+                }
+                setInventory(prev => prev.filter(i => i.id !== id));
+            };
+
+            const handleSaveEdit = (e) => {
+                e.preventDefault();
+                const formData = new FormData(e.target);
+                const newRetail = parseInt(formData.get('retailPrice'), 10);
+                
+                const updatedItem = {
+                    ...editItem,
+                    name: formData.get('name'),
+                    spec: formData.get('spec'),
+                    location: formData.get('location'),
+                    avgCost: Number(formData.get('avgCost')),
+                    retailPrice: isNaN(newRetail) ? 0 : newRetail,
+                    qty: Number(formData.get('qty')),
+                    note: formData.get('note') 
+                };
+
+                setInventory(prev => prev.map(i => i.id === editItem.id ? updatedItem : i));
+                setEditItem(null);
+            };
+
+            const handleRepack = (e) => {
+                e.preventDefault();
+                const formData = new FormData(e.target);
+                const splitQty = Number(formData.get('splitQty'));
+                const targetQty = Number(formData.get('targetQty')); 
+                const targetName = formData.get('targetName');
+                const targetSpec = formData.get('targetSpec');
+                
+                if (splitQty > unboxItem.qty) return alert('分裝數量超過來源庫存');
+
+                const newInventory = inventory.map(item => {
+                    if(item.id === unboxItem.id) {
+                        return { ...item, qty: item.qty - splitQty };
+                    }
+                    return item;
+                });
+
+                const totalValueMoved = splitQty * unboxItem.avgCost;
+                const newCost = totalValueMoved / targetQty;
+
+                const existTargetIdx = newInventory.findIndex(i => i.name === targetName && i.spec === targetSpec);
+                
+                if (existTargetIdx >= 0) {
+                    const target = newInventory[existTargetIdx];
+                    const totalVal = (target.qty * target.avgCost) + totalValueMoved;
+                    const totalQty = target.qty + targetQty;
+                    newInventory[existTargetIdx] = {
+                        ...target,
+                        qty: totalQty,
+                        avgCost: totalQty > 0 ? totalVal / totalQty : 0
+                    };
+                } else {
+                    newInventory.push({
+                        ...unboxItem, 
+                        id: generateId(),
+                        name: targetName,
+                        spec: targetSpec,
+                        qty: targetQty,
+                        avgCost: newCost,
+                        retailPrice: Math.ceil(newCost * 1.5) 
+                    });
+                }
+
+                setInventory(newInventory);
+                setUnboxItem(null);
+                alert(`分裝完成！已將 ${splitQty} 個 ${unboxItem.name} 轉換為 ${targetQty} 個 ${targetName}`);
+            };
+
+            const exportAllInventory = () => {
+                const data = inventory.map(i => ({
+                    '產品名稱': i.name,
+                    '規格': i.spec,
+                    '庫存數量': i.qty,
+                    '平均成本': i.avgCost,
+                    '門市售價': i.retailPrice,
+                    '儲位': i.location,
+                    '供應商': i.supplier,
+                    '備註': i.note
+                }));
+                const ws = XLSX.utils.json_to_sheet(data);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "庫存總明細");
+                XLSX.writeFile(wb, `庫存總明細_${new Date().toISOString().split('T')[0]}.xlsx`);
+            };
+
+            const filtered = inventory.filter(i => {
+                const name = i.name ? String(i.name) : '';
+                const spec = i.spec ? String(i.spec) : '';
+                const term = searchTerm.toLowerCase();
+                return name.toLowerCase().includes(term) || spec.toLowerCase().includes(term);
+            });
+
+            return (
+                <div className="macaron-card p-6 h-full flex flex-col fade-in">
+                    <div className="flex justify-between mb-4">
+                        <div className="flex gap-2">
+                            <div className="relative">
+                                <i data-lucide="search" className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4"></i>
+                                <input 
+                                    type="text" 
+                                    placeholder="搜尋產品名稱或規格..." 
+                                    className="pl-9 pr-4 py-2 border border-gray-200 rounded-full w-64 focus:outline-none focus:border-pink-300 focus:ring-2 focus:ring-pink-100 transition"
+                                    value={searchTerm}
+                                    onChange={(e) => setSearchTerm(e.target.value)}
+                                />
+                            </div>
+                            <button onClick={exportAllInventory} className="bg-green-100 text-green-600 px-4 py-2 rounded-full font-bold hover:bg-green-200 flex items-center gap-2 text-sm transition">
+                                <i data-lucide="file-down" className="w-4 h-4"></i> 匯出總明細
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div className="overflow-auto flex-1 rounded-xl border border-gray-100">
+                        <table className="w-full text-sm text-left macaron-table">
+                            <thead className="sticky top-0 z-10">
+                                <tr>
+                                    <th className="p-3">產品名稱</th>
+                                    <th className="p-3">規格</th>
+                                    <th className="p-3 text-right">庫存量</th>
+                                    <th className="p-3 text-right">平均成本</th>
+                                    <th className="p-3 text-right">定價 (門市)</th>
+                                    <th className="p-3">儲位</th>
+                                    <th className="p-3 text-center">操作</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {filtered.map(item => (
+                                    <tr key={item.id} className="border-b border-gray-50 hover:bg-pink-50/40 transition group">
+                                        <td className="p-3 font-bold text-gray-700">{item.name || '未命名'}</td>
+                                        <td className="p-3 text-gray-500">{item.spec}</td>
+                                        <td className={`p-3 text-right font-bold ${item.qty < 5 ? 'text-red-500' : 'text-gray-700'}`}>{item.qty}</td>
+                                        <td className="p-3 text-right text-gray-400">{Number(item.avgCost).toFixed(1)}</td>
+                                        <td className="p-3 text-right text-blue-600 font-bold">{Number(item.retailPrice).toFixed(0)}</td>
+                                        <td className="p-3 text-blue-400"><span className="bg-blue-50 px-2 py-1 rounded text-xs">{item.location}</span></td>
+                                        <td className="p-3 text-center">
+                                            <div className="flex justify-center gap-2 opacity-80 group-hover:opacity-100 transition">
+                                                <button onClick={() => setUnboxItem(item)} className="p-1.5 bg-purple-100 text-purple-600 rounded-full hover:bg-purple-200" title="分裝/拆箱"><i data-lucide="scissors" className="w-4 h-4"></i></button>
+                                                <button onClick={() => setEditItem(item)} className="p-1.5 bg-blue-100 text-blue-600 rounded-full hover:bg-blue-200" title="編輯"><i data-lucide="edit-3" className="w-4 h-4"></i></button>
+                                                <button onClick={() => handleDelete(item.id)} className="p-1.5 bg-red-100 text-red-600 rounded-full hover:bg-red-200" title="刪除"><i data-lucide="trash-2" className="w-4 h-4"></i></button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    {unboxItem && (
+                        <div className="fixed inset-0 modal-overlay flex items-center justify-center z-50">
+                            <form onSubmit={handleRepack} className="bg-white p-8 rounded-3xl shadow-2xl w-96 fade-in border-4 border-purple-50">
+                                <h3 className="text-xl font-bold mb-6 text-purple-600 flex items-center gap-2"><i data-lucide="scissors"></i> 商品分裝作業</h3>
+                                
+                                <div className="mb-4 bg-purple-50 p-3 rounded-xl">
+                                    <div className="text-xs text-purple-400 font-bold mb-1">來源商品 (Source)</div>
+                                    <div className="text-gray-700 font-bold">{unboxItem.name}</div>
+                                    <div className="text-xs text-gray-500">{unboxItem.spec} | 目前庫存: {unboxItem.qty}</div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3 mb-4">
+                                    <div>
+                                        <label className="block text-xs text-gray-400 mb-1">來源扣除數量 (Source Qty)</label>
+                                        <input name="splitQty" type="number" min="1" max={unboxItem.qty} defaultValue="1" className="w-full border p-2 rounded-xl focus:ring-2 focus:ring-purple-200 outline-none" required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs text-gray-400 mb-1">目標產出數量 (Target Qty)</label>
+                                        <input name="targetQty" type="number" min="1" defaultValue="1" className="w-full border p-2 rounded-xl focus:ring-2 focus:ring-purple-200 outline-none" placeholder="例如: 1" required />
+                                    </div>
+                                </div>
+
+                                <div className="mb-4">
+                                    <label className="block text-xs text-gray-400 mb-1">目標商品名稱 (Target Name)</label>
+                                    <input name="targetName" defaultValue={`${unboxItem.name} (散)`} className="w-full border p-2 rounded-xl focus:ring-2 focus:ring-purple-200 outline-none" required />
+                                </div>
+                                <div className="mb-6">
+                                    <label className="block text-xs text-gray-400 mb-1">目標商品規格 (Target Spec)</label>
+                                    <input name="targetSpec" defaultValue={unboxItem.spec} className="w-full border p-2 rounded-xl focus:ring-2 focus:ring-purple-200 outline-none" />
+                                </div>
+
+                                <div className="flex justify-end gap-3">
+                                    <button type="button" onClick={() => setUnboxItem(null)} className="px-5 py-2 text-gray-400 hover:bg-gray-50 rounded-xl">取消</button>
+                                    <button type="submit" className="px-5 py-2 bg-purple-400 text-white rounded-xl hover:bg-purple-500 shadow-lg shadow-purple-200">確認分裝</button>
+                                </div>
+                            </form>
+                        </div>
+                    )}
+
+                    {editItem && (
+                        <div className="fixed inset-0 modal-overlay flex items-center justify-center z-50">
+                            <form onSubmit={handleSaveEdit} className="bg-white p-8 rounded-3xl shadow-2xl w-96 fade-in border-4 border-blue-50">
+                                <h3 className="text-xl font-bold mb-6 text-blue-500 flex items-center gap-2"><i data-lucide="edit-3"></i> 編輯資料</h3>
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">品名</label>
+                                        <input name="name" defaultValue={editItem.name} className="w-full border p-2 rounded-xl bg-gray-50 focus:bg-white transition outline-none focus:ring-2 focus:ring-blue-100" required />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">規格</label>
+                                        <input name="spec" defaultValue={editItem.spec} className="w-full border p-2 rounded-xl bg-gray-50 focus:bg-white transition outline-none focus:ring-2 focus:ring-blue-100" />
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 mb-1">庫存量</label>
+                                            <input name="qty" type="number" defaultValue={editItem.qty} className="w-full border p-2 rounded-xl bg-gray-50 focus:bg-white transition outline-none focus:ring-2 focus:ring-blue-100" required />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 mb-1">儲位</label>
+                                            <input name="location" defaultValue={editItem.location} className="w-full border p-2 rounded-xl bg-gray-50 focus:bg-white transition outline-none focus:ring-2 focus:ring-blue-100" />
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label className="block text-xs font-bold text-gray-400 mb-1">平均成本</label>
+                                            <input name="avgCost" type="number" step="0.01" defaultValue={editItem.avgCost} className="w-full border p-2 rounded-xl bg-gray-50 focus:bg-white transition outline-none focus:ring-2 focus:ring-blue-100" />
+                                        </div>
+                                        <div>
+                                            <label className="block text-xs font-bold text-blue-500 mb-1">門市售價 (整數)</label>
+                                            <input name="retailPrice" type="number" step="1" defaultValue={Math.round(editItem.retailPrice)} className="w-full border p-2 rounded-xl bg-white border-blue-200 focus:bg-white transition outline-none focus:ring-2 focus:ring-blue-100 font-bold text-blue-600" />
+                                        </div>
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">備註 (異動紀錄)</label>
+                                        <textarea name="note" defaultValue={editItem.note} placeholder="例如：盤點修正、廠商調價..." className="w-full border p-2 rounded-xl bg-gray-50 focus:bg-white transition outline-none focus:ring-2 focus:ring-blue-100 h-20 resize-none text-sm"></textarea>
+                                    </div>
+                                </div>
+                                <div className="flex justify-end gap-3 mt-8">
+                                    <button type="button" onClick={() => setEditItem(null)} className="px-5 py-2 text-gray-400 hover:bg-gray-50 rounded-xl">取消</button>
+                                    <button type="submit" className="px-5 py-2 bg-blue-400 text-white rounded-xl hover:bg-blue-500 shadow-lg shadow-blue-200">儲存變更</button>
+                                </div>
+                            </form>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const PriceCalculator = ({ inventory, priceHistory, setPriceHistory, showNotification }) => {
+            const [searchTerm, setSearchTerm] = useState('');
+            const [selectedProduct, setSelectedProduct] = useState(null);
+            const [currentProdName, setCurrentProdName] = useState('');
+            const [platformName, setPlatformName] = useState('');
+            const [cost, setCost] = useState(0);
+            const [profitMargin, setProfitMargin] = useState(30); 
+            const [price, setPrice] = useState(0); 
+            const [platformRate, setPlatformRate] = useState(5); 
+            const [paymentRate, setPaymentRate] = useState(2); 
+            const [otherRate, setOtherRate] = useState(0); 
+            const [laborCost, setLaborCost] = useState(0); 
+            const [shippingCost, setShippingCost] = useState(0); 
+
+            const suggestedPrice = useMemo(() => {
+                return Math.ceil(cost * (1 + profitMargin / 100));
+            }, [cost, profitMargin]);
+
+            const calculations = useMemo(() => {
+                const p = Number(price) || 0;
+                const c = Number(cost) || 0;
+                
+                const platformFee = Math.round(p * (platformRate / 100));
+                const paymentFee = Math.round(p * (paymentRate / 100));
+                const otherFee = Math.round(p * (otherRate / 100));
+                
+                const totalDeductions = platformFee + paymentFee + otherFee + Number(laborCost) + Number(shippingCost);
+                const netIncome = p - totalDeductions;
+                const actualProfit = netIncome - c;
+                const actualMargin = p > 0 ? (actualProfit / p) * 100 : 0;
+
+                return {
+                    platformFee,
+                    paymentFee,
+                    otherFee,
+                    totalDeductions,
+                    netIncome,
+                    actualProfit,
+                    actualMargin
+                };
+            }, [price, cost, platformRate, paymentRate, otherRate, laborCost, shippingCost]);
+
+            const handleSelectProduct = (item) => {
+                setSelectedProduct(item);
+                setCurrentProdName(item.name); 
+                setCost(item.avgCost);
+                setPrice(item.retailPrice || Math.ceil(item.avgCost * 1.3));
+                setSearchTerm('');
+            };
+
+            const handleSaveRecord = () => {
+                if (!currentProdName) return alert('請輸入產品名稱');
+                if (!price) return alert('請輸入定價');
+                
+                const record = {
+                    id: generateId(),
+                    date: new Date().toISOString().split('T')[0],
+                    platform: platformName || '通用/未指定',
+                    product: currentProdName,
+                    cost: cost,
+                    price: price,
+                    profit: Math.round(calculations.actualProfit),
+                    margin: calculations.actualMargin.toFixed(1),
+                    note: `平台${platformRate}% | 金流${paymentRate}%`
+                };
+
+                setPriceHistory([record, ...priceHistory]);
+                showNotification('定價試算紀錄已儲存');
+            };
+
+            const handleDeleteRecord = (id) => {
+                if(!confirm('確定刪除此紀錄？')) return;
+                setPriceHistory(prev => prev.filter(r => r.id !== id));
+            };
+
+            const exportHistory = () => {
+                const ws = XLSX.utils.json_to_sheet(priceHistory.map(r => ({
+                    '日期': r.date,
+                    '平台': r.platform,
+                    '產品名稱': r.product,
+                    '成本': r.cost,
+                    '定價': r.price,
+                    '預估淨利': r.profit,
+                    '淨利率(%)': r.margin,
+                    '備註': r.note
+                })));
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "定價試算紀錄");
+                XLSX.writeFile(wb, `林楊五金_定價試算_${new Date().toISOString().split('T')[0]}.xlsx`);
+            };
+
+            const searchResults = searchTerm ? inventory.filter(i => i.name.includes(searchTerm)) : [];
+
+            return (
+                <div className="flex flex-col h-full fade-in gap-6">
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 flex-1">
+                        <div className="lg:col-span-2 space-y-6 overflow-auto">
+                            <div className="macaron-card p-6">
+                                <h3 className="font-bold text-gray-700 text-lg mb-4 flex items-center gap-2">
+                                    <div className="bg-purple-100 p-2 rounded-full text-purple-500"><i data-lucide="package-search"></i></div>
+                                    步驟 1: 設定產品與成本
+                                </h3>
+                                
+                                <div className="mb-4 relative z-20">
+                                    <label className="block text-xs font-bold text-gray-400 mb-1">快速帶入庫存 (選填)</label>
+                                    <input 
+                                        className="w-full border border-gray-200 p-2.5 rounded-xl focus:ring-2 focus:ring-purple-100 outline-none" 
+                                        placeholder="搜尋庫存產品..." 
+                                        value={searchTerm}
+                                        onChange={e => setSearchTerm(e.target.value)}
+                                    />
+                                    {searchResults.length > 0 && (
+                                        <div className="absolute top-full left-0 w-full bg-white border border-gray-100 shadow-xl rounded-xl mt-1 max-h-48 overflow-auto">
+                                            {searchResults.map(item => (
+                                                <div key={item.id} onClick={() => handleSelectProduct(item)} className="p-3 hover:bg-purple-50 cursor-pointer text-sm flex justify-between">
+                                                    <span>{item.name}</span>
+                                                    <span className="text-gray-400">${Math.round(item.avgCost)}</span>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div className="mb-4">
+                                    <label className="block text-xs font-bold text-gray-400 mb-1">產品名稱 (試算用)</label>
+                                    <input 
+                                        className="w-full border border-gray-200 p-2.5 rounded-xl font-bold text-gray-700 bg-gray-50 focus:bg-white transition" 
+                                        placeholder="例如: M8不鏽鋼螺絲" 
+                                        value={currentProdName}
+                                        onChange={e => setCurrentProdName(e.target.value)}
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">產品成本 ($)</label>
+                                        <input type="number" className="w-full border border-gray-200 p-2.5 rounded-xl bg-gray-50 font-bold text-gray-700" value={cost} onChange={e => setCost(Number(e.target.value))} />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">預期利潤率 (%)</label>
+                                        <input type="number" className="w-full border border-gray-200 p-2.5 rounded-xl" value={profitMargin} onChange={e => setProfitMargin(Number(e.target.value))} />
+                                    </div>
+                                </div>
+                                
+                                <div className="mt-4 bg-blue-50 p-4 rounded-xl flex justify-between items-center border border-blue-100">
+                                    <span className="text-blue-500 font-bold text-sm">系統建議售價 (成本 + {profitMargin}%)</span>
+                                    <span className="text-2xl font-bold text-blue-600">{formatCurrency(suggestedPrice)}</span>
+                                </div>
+                            </div>
+
+                            <div className="macaron-card p-6">
+                                <h3 className="font-bold text-gray-700 text-lg mb-4 flex items-center gap-2">
+                                    <div className="bg-orange-100 p-2 rounded-full text-orange-500"><i data-lucide="percent"></i></div>
+                                    步驟 2: 平台與隱形成本
+                                </h3>
+                                
+                                <div className="mb-4">
+                                    <label className="block text-xs font-bold text-gray-400 mb-1">平台名稱 (選填，方便分類)</label>
+                                    <input 
+                                        className="w-full border border-gray-200 p-2.5 rounded-xl" 
+                                        placeholder="例如: 蝦皮、露天、官網..." 
+                                        value={platformName}
+                                        onChange={e => setPlatformName(e.target.value)}
+                                    />
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-4 mb-4">
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">平台抽成 (%)</label>
+                                        <input type="number" step="0.1" className="w-full border border-gray-200 p-2.5 rounded-xl" value={platformRate} onChange={e => setPlatformRate(Number(e.target.value))} />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">金流手續費 (%)</label>
+                                        <input type="number" step="0.1" className="w-full border border-gray-200 p-2.5 rounded-xl" value={paymentRate} onChange={e => setPaymentRate(Number(e.target.value))} />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">其他雜費 (%)</label>
+                                        <input type="number" step="0.1" className="w-full border border-gray-200 p-2.5 rounded-xl" value={otherRate} onChange={e => setOtherRate(Number(e.target.value))} />
+                                    </div>
+                                </div>
+                                <div className="grid grid-cols-2 gap-4">
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">人工包裝費 ($)</label>
+                                        <input type="number" className="w-full border border-gray-200 p-2.5 rounded-xl" value={laborCost} onChange={e => setLaborCost(Number(e.target.value))} />
+                                    </div>
+                                    <div>
+                                        <label className="block text-xs font-bold text-gray-400 mb-1">預估運費 ($)</label>
+                                        <input type="number" className="w-full border border-gray-200 p-2.5 rounded-xl" value={shippingCost} onChange={e => setShippingCost(Number(e.target.value))} />
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="macaron-card p-6 border-l-4 border-pink-300 flex flex-col h-full bg-pink-50/30">
+                            <h3 className="font-bold text-xl text-gray-700 mb-6 flex items-center gap-2">
+                                <i data-lucide="calculator" className="text-pink-500"></i> 試算結果
+                            </h3>
+
+                            <div className="mb-6">
+                                <label className="block text-sm font-bold text-gray-600 mb-2">最終設定價格</label>
+                                <input 
+                                    type="number" 
+                                    className="w-full border-2 border-pink-200 p-4 rounded-2xl text-3xl font-bold text-pink-600 text-right focus:ring-4 focus:ring-pink-100 outline-none transition" 
+                                    value={price} 
+                                    onChange={e => setPrice(Number(e.target.value))}
+                                    placeholder="輸入定價"
+                                />
+                                <p className="text-xs text-right mt-1 text-gray-400">請在此輸入您想在平台上販售的價格</p>
+                            </div>
+
+                            <div className="space-y-3 flex-1">
+                                <div className="flex justify-between text-sm">
+                                    <span className="text-gray-500">(-) 平台抽成 ({platformRate}%)</span>
+                                    <span className="font-medium text-gray-700">${calculations.platformFee}</span>
+                                </div>
+                                <div className="flex justify-between text-sm">
+                                    <span className="text-gray-500">(-) 金流手續費 ({paymentRate}%)</span>
+                                    <span className="font-medium text-gray-700">${calculations.paymentFee}</span>
+                                </div>
+                                {(calculations.otherFee > 0) && (
+                                    <div className="flex justify-between text-sm">
+                                        <span className="text-gray-500">(-) 其他雜費 ({otherRate}%)</span>
+                                        <span className="font-medium text-gray-700">${calculations.otherFee}</span>
+                                    </div>
+                                )}
+                                <div className="flex justify-between text-sm">
+                                    <span className="text-gray-500">(-) 人工與運費</span>
+                                    <span className="font-medium text-gray-700">${Number(laborCost) + Number(shippingCost)}</span>
+                                </div>
+                                <div className="border-t border-dashed border-gray-300 my-2"></div>
+                                <div className="flex justify-between text-sm">
+                                    <span className="text-gray-500">(-) 產品成本</span>
+                                    <span className="font-medium text-gray-700">${cost}</span>
+                                </div>
+                            </div>
+
+                            <div className={`mt-6 p-5 rounded-2xl border-2 ${calculations.actualProfit >= 0 ? 'bg-green-100 border-green-200' : 'bg-red-100 border-red-200'}`}>
+                                <div className="flex justify-between items-end mb-1">
+                                    <span className={`text-sm font-bold ${calculations.actualProfit >= 0 ? 'text-green-600' : 'text-red-500'}`}>實際淨利</span>
+                                    <span className={`text-3xl font-bold ${calculations.actualProfit >= 0 ? 'text-green-600' : 'text-red-500'}`}>
+                                        ${Math.round(calculations.actualProfit)}
+                                    </span>
+                                </div>
+                                <div className="text-right text-xs font-bold opacity-70">
+                                    淨利率: {calculations.actualMargin.toFixed(1)}%
+                                </div>
+                            </div>
+                            
+                            <button onClick={handleSaveRecord} className="mt-4 w-full bg-pink-400 text-white py-3 rounded-xl font-bold hover:bg-pink-500 shadow-md shadow-pink-200 transition transform active:scale-95 flex justify-center items-center gap-2">
+                                <i data-lucide="save"></i> 儲存試算紀錄
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div className="macaron-card p-6">
+                        <div className="flex justify-between items-center mb-4">
+                             <h3 className="font-bold text-gray-700 text-lg flex items-center gap-2">
+                                <i data-lucide="history" className="text-purple-400"></i> 歷史試算紀錄
+                            </h3>
+                            <button onClick={exportHistory} className="text-sm bg-green-100 text-green-600 px-4 py-2 rounded-xl font-bold hover:bg-green-200 flex items-center gap-2">
+                                <i data-lucide="sheet"></i> 匯出紀錄 (XLSX)
+                            </button>
+                        </div>
+                        <div className="overflow-x-auto rounded-xl border border-gray-100">
+                            <table className="w-full text-sm text-left macaron-table">
+                                <thead>
+                                    <tr>
+                                        <th className="p-3">日期</th>
+                                        <th className="p-3">平台</th>
+                                        <th className="p-3">產品名稱</th>
+                                        <th className="p-3 text-right">成本</th>
+                                        <th className="p-3 text-right">定價</th>
+                                        <th className="p-3 text-right">預估淨利</th>
+                                        <th className="p-3 text-right">淨利率</th>
+                                        <th className="p-3 text-center">操作</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {priceHistory.map(r => (
+                                        <tr key={r.id} className="border-b border-gray-50 hover:bg-purple-50/30">
+                                            <td className="p-3 text-gray-400 text-xs">{r.date}</td>
+                                            <td className="p-3 font-bold text-purple-500">{r.platform}</td>
+                                            <td className="p-3 font-bold text-gray-700">{r.product}</td>
+                                            <td className="p-3 text-right text-gray-500">${r.cost}</td>
+                                            <td className="p-3 text-right font-bold text-blue-600">${r.price}</td>
+                                            <td className={`p-3 text-right font-bold ${r.profit >= 0 ? 'text-green-500' : 'text-red-500'}`}>${r.profit}</td>
+                                            <td className="p-3 text-right">{r.margin}%</td>
+                                            <td className="p-3 text-center">
+                                                <button onClick={() => handleDeleteRecord(r.id)} className="text-red-300 hover:text-red-500 btn-delete p-1.5 rounded-full"><i data-lucide="trash-2" className="w-4 h-4"></i></button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                    {priceHistory.length === 0 && <tr><td colSpan="8" className="p-8 text-center text-gray-400">尚無儲存的紀錄</td></tr>}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const OutboundView = ({ inventory, setInventory, transactions, setTransactions, orders, onPreview }) => {
+            const [cart, setCart] = useState([]);
+            const [customer, setCustomer] = useState('');
+            const [taxType, setTaxType] = useState('inc'); 
+            const [quotationSearch, setQuotationSearch] = useState('');
+            const [itemSearch, setItemSearch] = useState('');
+            const [orderNote, setOrderNote] = useState('');
+            
+            const [historySearch, setHistorySearch] = useState('');
+            const [showHistory, setShowHistory] = useState(false);
+            
+            useEffect(() => {
+                if (window.lucide) window.lucide.createIcons();
+            }, [showHistory]);
+
+            const searchResults = itemSearch ? inventory.filter(i => (i.name || '').includes(itemSearch) && i.qty > 0) : [];
+
+            const addToCart = (item) => {
+                const existing = cart.find(c => c.productId === item.id);
+                if (existing) return;
+                setCart([...cart, { ...item, productId: item.id, cartQty: 1, cartPrice: item.retailPrice || item.avgCost }]);
+                setItemSearch('');
+            };
+
+            const importByQuotation = () => {
+                const foundOrders = orders.filter(o => o.quotationNo === quotationSearch);
+                if (foundOrders.length === 0) return alert('找不到此報價單號的歷史紀錄');
+                
+                const newItems = [];
+                foundOrders.forEach(ord => {
+                    const invItem = inventory.find(i => i.name === ord.productName && i.spec === ord.spec);
+                    if (invItem) {
+                        newItems.push({
+                            ...invItem,
+                            productId: invItem.id,
+                            cartQty: ord.qty,
+                            cartPrice: ord.unitCost
+                        });
+                    } else {
+                        newItems.push({
+                            id: generateId(),
+                            name: ord.productName,
+                            spec: ord.spec,
+                            avgCost: 0,
+                            qty: 0,
+                            productId: 'TEMP_'+generateId(),
+                            cartQty: ord.qty,
+                            cartPrice: ord.unitCost
+                        });
+                    }
+                });
+                setCart([...cart, ...newItems]);
+                alert(`已帶入 ${newItems.length} 項產品`);
+            };
+
+            const submitOrder = () => {
+                if (cart.length === 0 || !customer) return alert('請填寫客戶名稱並加入商品');
+                
+                for (let item of cart) {
+                    const stockItem = inventory.find(i => i.id === item.productId);
+                    if (!stockItem || stockItem.qty < item.cartQty) {
+                        return alert(`庫存不足: ${item.name} (剩餘 ${stockItem ? stockItem.qty : 0})`);
+                    }
+                }
+
+                const subtotal = cart.reduce((acc, item) => acc + (item.cartQty * item.cartPrice), 0);
+                const tax = taxType === 'exc' ? subtotal * 0.05 : (subtotal - (subtotal / 1.05));
+                const total = taxType === 'exc' ? subtotal + tax : subtotal;
+
+                const finalNote = [
+                    orderNote,
+                    quotationSearch ? `來源報價單: ${quotationSearch}` : ''
+                ].filter(Boolean).join(' | ');
+
+                const newTx = {
+                    id: generateId(),
+                    type: 'OUT',
+                    date: new Date().toISOString().split('T')[0],
+                    docNo: `OUT-${Date.now()}`,
+                    partner: customer,
+                    items: cart,
+                    subtotal: subtotal,
+                    tax: tax,
+                    total: total,
+                    taxType: taxType,
+                    note: finalNote
+                };
+
+                const newInventory = inventory.map(item => {
+                    const cartItem = cart.find(c => c.productId === item.id);
+                    if (cartItem) {
+                        return { ...item, qty: item.qty - cartItem.cartQty };
+                    }
+                    return item;
+                });
+
+                setInventory(newInventory);
+                setTransactions([newTx, ...transactions]);
+                setCart([]);
+                setCustomer('');
+                setQuotationSearch('');
+                setOrderNote('');
+                alert('出貨單建立完成！');
+            };
+
+            const previewCurrent = () => {
+                if (cart.length === 0) return alert('清單為空');
+                const subtotal = cart.reduce((acc, item) => acc + (item.cartQty * item.cartPrice), 0);
+                const mockTx = {
+                    id: 'PREVIEW',
+                    type: 'OUT',
+                    date: new Date().toISOString().split('T')[0],
+                    docNo: '建立中(預覽)',
+                    partner: customer || '未指定客戶',
+                    items: cart,
+                    total: subtotal,
+                    note: orderNote || '預覽檢貨單'
+                };
+                onPreview(mockTx);
+            };
+
+            const handleEditTransaction = (tx) => {
+                if(!confirm('修改將會先刪除此單據並回補庫存，並將內容帶回填寫區，確定嗎？')) return;
+                const restoredInventory = [...inventory];
+                tx.items.forEach(item => {
+                    const invItem = restoredInventory.find(i => i.id === item.productId);
+                    if(invItem) invItem.qty += item.cartQty;
+                });
+                setInventory(restoredInventory);
+                setTransactions(transactions.filter(t => t.id !== tx.id));
+                setCart(tx.items);
+                setCustomer(tx.partner);
+                setTaxType(tx.taxType || 'inc');
+                setOrderNote(tx.note || '');
+            };
+
+            const subTotal = cart.reduce((acc, i) => acc + (i.cartQty * i.cartPrice), 0);
+            const taxAmt = taxType === 'exc' ? Math.round(subTotal * 0.05) : Math.round(subTotal - (subTotal / 1.05));
+            const grandTotal = taxType === 'exc' ? subTotal + taxAmt : subTotal;
+
+            const filteredHistory = transactions.filter(t => t.type === 'OUT' && t.partner.includes(historySearch));
+
+            return (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full fade-in">
+                    <div className={`macaron-card p-6 flex flex-col ${showHistory ? 'lg:col-span-2' : 'lg:col-span-3 transition-all'}`}>
+                        <div className="flex items-center justify-between mb-4">
+                            <div className="flex items-center gap-2">
+                                <div className="bg-pink-100 p-2 rounded-full text-pink-500"><i data-lucide="shopping-cart"></i></div>
+                                <h3 className="font-bold text-gray-700 text-lg">出貨單建立</h3>
+                            </div>
+                            {!showHistory && (
+                                <button onClick={() => setShowHistory(true)} className="text-sm bg-gray-100 text-gray-600 px-3 py-1.5 rounded-lg hover:bg-gray-200 border border-gray-200 flex items-center gap-1 transition">
+                                    <i data-lucide="history" className="w-3 h-3"></i> 查看歷史紀錄
+                                </button>
+                            )}
+                        </div>
+                        
+                        <div className="grid grid-cols-2 gap-4 mb-4">
+                            <div>
+                                <label className="block text-xs font-bold mb-1 text-gray-400">客戶名稱</label>
+                                <input className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-pink-100 transition" value={customer} onChange={e => setCustomer(e.target.value)} placeholder="例如: 順發五金行" />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold mb-1 text-gray-400">稅別</label>
+                                <select className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-pink-100 transition bg-white" value={taxType} onChange={e => setTaxType(e.target.value)}>
+                                    <option value="inc">含稅 (5%)</option>
+                                    <option value="exc">外加 (5%)</option>
+                                </select>
+                            </div>
+                        </div>
+
+                        <div className="mb-4">
+                            <label className="block text-xs font-bold mb-1 text-gray-400">訂單備註</label>
+                            <input 
+                                className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-pink-100 transition" 
+                                value={orderNote} 
+                                onChange={e => setOrderNote(e.target.value)} 
+                                placeholder="例如: 急件、貨運單號..." 
+                            />
+                        </div>
+
+                        <div className="mb-4 flex gap-2 items-end">
+                            <div className="flex-1 relative">
+                                <label className="block text-xs font-bold mb-1 text-gray-400">加入商品 (搜尋)</label>
+                                <input 
+                                    className="w-full border border-gray-200 p-2.5 rounded-xl outline-none focus:ring-2 focus:ring-pink-100 transition" 
+                                    value={itemSearch} 
+                                    onChange={e => setItemSearch(e.target.value)} 
+                                    placeholder="輸入名稱搜尋..." 
+                                />
+                                {searchResults.length > 0 && (
+                                    <div className="absolute top-full left-0 w-full bg-white border border-pink-100 shadow-xl max-h-48 overflow-auto z-50 rounded-xl mt-1">
+                                        {searchResults.map(item => (
+                                            <div key={item.id} onClick={() => addToCart(item)} className="p-3 hover:bg-pink-50 cursor-pointer flex justify-between text-sm">
+                                                <span>{item.name} - {item.spec}</span>
+                                                <span className="text-gray-400">${item.retailPrice} | 存: {item.qty}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+                            <div className="w-1/3">
+                                <label className="block text-xs font-bold mb-1 text-blue-400">或 依報價單號</label>
+                                <div className="flex">
+                                    <input className="border border-gray-200 p-2.5 rounded-l-xl w-full outline-none focus:ring-2 focus:ring-blue-100" value={quotationSearch} onChange={e => setQuotationSearch(e.target.value)} placeholder="報價單號..." />
+                                    <button onClick={importByQuotation} className="bg-blue-400 text-white px-3 rounded-r-xl hover:bg-blue-500"><i data-lucide="download" className="w-4 h-4"></i></button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="flex-1 overflow-auto border border-gray-100 rounded-xl mb-4">
+                            <table className="w-full text-sm text-left macaron-table">
+                                <thead className="sticky top-0 bg-gray-50">
+                                    <tr>
+                                        <th className="p-3">品名</th>
+                                        <th className="p-3 text-right">數量</th>
+                                        <th className="p-3 text-right">單價</th>
+                                        <th className="p-3 text-right">小計</th>
+                                        <th className="p-3 text-center"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {cart.map((item, idx) => (
+                                        <tr key={idx} className="border-b border-gray-50">
+                                            <td className="p-3">
+                                                <div className="font-bold text-gray-700">{item.name}</div>
+                                                <div className="text-xs text-gray-400">{item.spec}</div>
+                                                {item.qty < item.cartQty && <div className="text-xs text-red-400 font-bold bg-red-50 px-1 rounded inline-block mt-1">庫存不足! (剩{item.qty})</div>}
+                                            </td>
+                                            <td className="p-3 text-right">
+                                                <input type="number" min="1" className="w-16 p-1 text-right rounded-lg bg-gray-50 table-input" value={item.cartQty} 
+                                                    onChange={(e) => {
+                                                        const newCart = [...cart];
+                                                        newCart[idx].cartQty = Number(e.target.value);
+                                                        setCart(newCart);
+                                                    }} 
+                                                />
+                                            </td>
+                                            <td className="p-3 text-right">
+                                                <input type="number" className="w-20 p-1 text-right rounded-lg bg-gray-50 table-input" value={item.cartPrice} 
+                                                    onChange={(e) => {
+                                                        const newCart = [...cart];
+                                                        newCart[idx].cartPrice = Number(e.target.value);
+                                                        setCart(newCart);
+                                                    }} 
+                                                />
+                                            </td>
+                                            <td className="p-3 text-right font-bold text-gray-600">{formatCurrency(item.cartQty * item.cartPrice)}</td>
+                                            <td className="p-3 text-center">
+                                                <button 
+                                                    onClick={() => setCart(cart.filter((_, i) => i !== idx))} 
+                                                    className="btn-delete p-2 text-red-300 hover:text-red-500 rounded-full" 
+                                                    title="移除此項"
+                                                >
+                                                    <i data-lucide="trash-2" className="w-5 h-5"></i>
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div className="border-t border-dashed border-gray-200 pt-4 flex justify-end gap-8 text-right items-center">
+                            <div>
+                                <div className="text-gray-400 text-xs">銷售金額</div>
+                                <div className="font-bold text-gray-600">{formatCurrency(subTotal)}</div>
+                            </div>
+                            <div>
+                                <div className="text-gray-400 text-xs">稅額 ({taxType === 'inc' ? '內含' : '外加'})</div>
+                                <div className="font-bold text-red-400">{formatCurrency(taxAmt)}</div>
+                            </div>
+                            <div className="bg-pink-50 px-4 py-2 rounded-xl">
+                                <div className="text-pink-400 text-xs font-bold">總計</div>
+                                <div className="text-2xl font-bold text-pink-600">{formatCurrency(grandTotal)}</div>
+                            </div>
+                        </div>
+                        <div className="flex gap-4 mt-4">
+                            <button onClick={previewCurrent} className="flex-1 bg-white border border-pink-200 text-pink-500 py-3.5 rounded-2xl font-bold hover:bg-pink-50 transition transform active:scale-95 flex items-center justify-center gap-2">
+                                <i data-lucide="printer" className="w-4 h-4"></i> 預覽/檢貨單
+                            </button>
+                            <button onClick={submitOrder} className="flex-[2] bg-pink-400 text-white py-3.5 rounded-2xl font-bold hover:bg-pink-500 shadow-lg shadow-pink-200 transition transform active:scale-95">
+                                建立出貨單 (Checkout)
+                            </button>
+                        </div>
+                    </div>
+
+                    {showHistory && (
+                        <div className="lg:col-span-1 macaron-card p-6 h-full flex flex-col fade-in">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="font-bold text-gray-700 flex items-center gap-2"><i data-lucide="file-clock"></i> 歷史紀錄</h3>
+                                <button onClick={() => setShowHistory(false)} className="text-xs bg-gray-100 text-gray-400 px-2 py-1.5 rounded-lg hover:bg-gray-200 border border-gray-200" title="收合">
+                                    <i data-lucide="chevrons-right" className="w-3 h-3"></i>
+                                </button>
+                            </div>
+                            <div className="mb-4">
+                                <input 
+                                    className="w-full border border-gray-200 p-2 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-100" 
+                                    placeholder="搜尋客戶名稱..." 
+                                    value={historySearch}
+                                    onChange={e => setHistorySearch(e.target.value)}
+                                />
+                            </div>
+                            <div className="overflow-auto flex-1">
+                                {filteredHistory.map(t => (
+                                    <div key={t.id} className="border-b border-gray-100 py-4 last:border-0 hover:bg-gray-50 px-2 rounded-xl transition">
+                                        <div className="flex justify-between items-start">
+                                            <span className="text-blue-500 font-bold bg-blue-50 px-2 py-0.5 rounded text-xs">{t.docNo}</span>
+                                            <span className="text-xs text-gray-400">{t.date}</span>
+                                        </div>
+                                        <div className="text-sm font-bold mt-2 text-gray-700">{t.partner}</div>
+                                        {t.note && <div className="text-xs text-orange-400 mt-1 bg-orange-50 px-2 py-1 rounded inline-block"><i data-lucide="sticky-note" className="inline w-3 h-3 mr-1"></i>{t.note}</div>}
+                                        <div className="text-xs text-gray-400 mt-1">{t.items.length} 品項 | 總額 <span className="text-gray-600 font-bold">{formatCurrency(t.total)}</span></div>
+                                        <div className="flex gap-2 mt-3">
+                                            <button onClick={() => onPreview(t)} className="text-xs bg-purple-100 text-purple-600 px-3 py-1 rounded-full hover:bg-purple-200 flex items-center gap-1">
+                                                <i data-lucide="printer" className="w-3 h-3"></i> 列印
+                                            </button>
+                                            <button onClick={() => handleEditTransaction(t)} className="text-xs bg-blue-100 text-blue-500 px-3 py-1 rounded-full hover:bg-blue-200">修改</button>
+                                            <button onClick={() => {
+                                                if(confirm('確定刪除此單據？庫存將會回補。')) {
+                                                    const newInv = [...inventory];
+                                                    t.items.forEach(ti => {
+                                                        const p = newInv.find(i => i.id === ti.productId);
+                                                        if(p) p.qty += ti.cartQty;
+                                                    });
+                                                    setInventory(newInv);
+                                                    setTransactions(transactions.filter(tr => tr.id !== t.id));
+                                                }
+                                            }} className="text-xs bg-red-100 text-red-500 px-3 py-1 rounded-full hover:bg-red-200">作廢</button>
+                                        </div>
+                                    </div>
+                                ))}
+                                {filteredHistory.length === 0 && <div className="text-center text-gray-300 text-sm py-4">查無紀錄</div>}
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+        
+        const ImportView = ({ orders, onImport, onConfirm }) => {
+            const [selectedIds, setSelectedIds] = useState([]);
+            const [isProcessing, setIsProcessing] = useState(false);
+            const rawOrders = orders.filter(o => o.status === 'imported_raw');
+
+            const toggleSelect = (id) => {
+                if (selectedIds.includes(id)) {
+                    setSelectedIds(selectedIds.filter(sid => sid !== id));
+                } else {
+                    setSelectedIds([...selectedIds, id]);
+                }
+            };
+
+            const selectAll = (e) => {
+                 if (e.target.checked) {
+                     setSelectedIds(rawOrders.map(o => o.id));
+                 } else {
+                     setSelectedIds([]);
+                 }
+            }
+
+            const handleConfirm = () => {
+                if (selectedIds.length === 0) return alert('請選擇要轉入庫存的訂單');
+                setIsProcessing(true); 
+                
+                setTimeout(() => {
+                    const selected = orders.filter(o => selectedIds.includes(o.id));
+                    onConfirm(selected);
+                    setSelectedIds([]);
+                    setIsProcessing(false);
+                }, 100);
+            };
+
+            return (
+                <div className="space-y-6 fade-in">
+                    <div className="macaron-card p-6">
+                        <div className="flex items-center gap-3 mb-3">
+                            <div className="bg-orange-100 p-2 rounded-full text-orange-500"><i data-lucide="file-up"></i></div>
+                            <h3 className="font-bold text-lg text-gray-700">步驟 1: 匯入訂單 CSV/XLSX</h3>
+                        </div>
+                        <p className="text-sm text-gray-400 mb-6 pl-11">
+                            檔案需包含：訂單編號, 供應商名稱, 產品名稱, 規格, 數量, 成交單價。<br/>
+                            <span className="text-red-400 font-bold">*注意：每次匯入將會清除上一次尚未入庫的暫存清單。</span>
+                        </p>
+                        <input type="file" accept=".csv, .xlsx, .xls" onChange={onImport} 
+                            className="block w-full text-sm text-slate-500 file:mr-4 file:py-2.5 file:px-6 file:rounded-full file:border-0 file:text-sm file:font-bold file:bg-orange-100 file:text-orange-600 hover:file:bg-orange-200 cursor-pointer pl-11"/>
+                    </div>
+
+                    <div className="macaron-card p-6 flex-1 flex flex-col min-h-[400px]">
+                        <div className="flex justify-between items-center mb-4">
+                            <h3 className="font-bold text-lg text-gray-700 flex items-center gap-2">
+                                <span className="bg-green-100 text-green-600 px-2 py-1 rounded-lg text-xs">Step 2</span>
+                                選擇訂單轉入庫存 ({rawOrders.length} 筆)
+                            </h3>
+                            <button 
+                                onClick={handleConfirm} 
+                                disabled={selectedIds.length === 0 || isProcessing} 
+                                className={`btn-macaron px-6 py-2.5 text-white shadow-lg ${selectedIds.length === 0 || isProcessing ? 'bg-gray-300 shadow-none cursor-not-allowed' : 'bg-green-400 hover:bg-green-500 shadow-green-200'}`}>
+                                {isProcessing ? '處理中...' : `確認入庫 (${selectedIds.length})`}
+                            </button>
+                        </div>
+                        <div className="overflow-auto flex-1 rounded-xl border border-gray-100">
+                            <table className="w-full text-sm text-left macaron-table">
+                                <thead className="sticky top-0 z-10">
+                                    <tr>
+                                        <th className="p-3"><input type="checkbox" className="accent-pink-500 w-4 h-4" onChange={selectAll} checked={rawOrders.length > 0 && selectedIds.length === rawOrders.length} /></th>
+                                        <th className="p-3">訂單編號</th>
+                                        <th className="p-3">報價單號</th>
+                                        <th className="p-3">產品</th>
+                                        <th className="p-3">規格</th>
+                                        <th className="p-3 text-right">數量</th>
+                                        <th className="p-3 text-right">單價</th>
+                                        <th className="p-3">供應商</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {rawOrders.map(o => (
+                                        <tr key={o.id} className="border-b border-gray-50 hover:bg-blue-50/50 transition">
+                                            <td className="p-3"><input type="checkbox" className="accent-pink-500 w-4 h-4" checked={selectedIds.includes(o.id)} onChange={() => toggleSelect(o.id)} /></td>
+                                            <td className="p-3 text-gray-500">{o.id.substring(0,8)}...</td>
+                                            <td className="p-3 text-blue-400">{o.quotationNo}</td>
+                                            <td className="p-3 font-bold text-gray-700">{o.productName}</td>
+                                            <td className="p-3 text-gray-400">{o.spec}</td>
+                                            <td className="p-3 text-right font-bold">{o.qty}</td>
+                                            <td className="p-3 text-right">{o.unitCost}</td>
+                                            <td className="p-3 text-gray-500">{o.supplier}</td>
+                                        </tr>
+                                    ))}
+                                    {rawOrders.length === 0 && <tr><td colSpan="8" className="p-12 text-center text-gray-400">
+                                        <div className="flex flex-col items-center gap-2">
+                                            <i data-lucide="inbox" className="w-8 h-8 text-gray-300"></i>
+                                            目前無待處理訂單，請先匯入檔案
+                                        </div>
+                                    </td></tr>}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const SuppliersView = ({ suppliers, setSuppliers }) => {
+            const [searchTerm, setSearchTerm] = useState('');
+            const [editSup, setEditSup] = useState(null);
+
+            const handleSaveSup = (e) => {
+                e.preventDefault();
+                const formData = new FormData(e.target);
+                if (editSup.id === 'NEW') {
+                     setSuppliers(prev => [...prev, {
+                        id: generateId(),
+                        name: formData.get('name'),
+                        contact: formData.get('contact'),
+                        phone: formData.get('phone')
+                     }]);
+                } else {
+                    const updated = { ...editSup, name: formData.get('name'), contact: formData.get('contact'), phone: formData.get('phone') };
+                    setSuppliers(prev => prev.map(s => s.id === editSup.id ? updated : s));
+                }
+                setEditSup(null);
+            };
+
+            const handleDeleteSup = (id) => {
+                if(confirm('確定要刪除此供應商嗎？')){
+                    setSuppliers(prev => prev.filter(s => s.id !== id));
+                }
+            };
+
+            const filtered = suppliers.filter(s => s.name.includes(searchTerm) || (s.contact && s.contact.includes(searchTerm)));
+
+            return (
+                <div className="macaron-card p-6 h-full flex flex-col fade-in">
+                    <div className="flex justify-between items-center mb-6">
+                        <div className="relative">
+                            <i data-lucide="search" className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 w-4 h-4"></i>
+                            <input type="text" placeholder="搜尋供應商..." className="pl-9 pr-4 py-2 border border-gray-200 rounded-full w-64 focus:outline-none focus:ring-2 focus:ring-pink-100" value={searchTerm} onChange={e => setSearchTerm(e.target.value)} />
+                        </div>
+                        <button onClick={() => setEditSup({id: 'NEW', name: '', contact: '', phone: ''})} className="bg-pink-400 text-white px-4 py-2 rounded-full font-bold hover:bg-pink-500 shadow-md flex items-center gap-2">
+                            <i data-lucide="plus"></i> 新增供應商
+                        </button>
+                    </div>
+                    <div className="overflow-auto flex-1 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 pb-2">
+                        {filtered.map(s => (
+                            <div key={s.id} className="border border-gray-100 p-5 rounded-3xl hover:shadow-lg transition bg-white relative group">
+                                <div className="absolute top-4 right-4 flex gap-1 opacity-100 md:opacity-0 group-hover:opacity-100 transition">
+                                    <button onClick={() => setEditSup(s)} className="text-blue-300 hover:text-blue-500 bg-blue-50 p-2 rounded-full" title="編輯"><i data-lucide="edit-3" className="w-4 h-4"></i></button>
+                                    <button onClick={() => handleDeleteSup(s.id)} className="text-red-300 hover:text-red-500 bg-red-50 p-2 rounded-full" title="刪除"><i data-lucide="trash-2" className="w-4 h-4"></i></button>
+                                </div>
+                                <div className="flex items-center gap-3 mb-3">
+                                    <div className="bg-gradient-to-br from-pink-200 to-orange-100 p-3 rounded-2xl text-pink-600"><i data-lucide="building-2"></i></div>
+                                    <h4 className="font-bold text-gray-700 truncate w-32 md:w-40" title={s.name}>{s.name}</h4>
+                                </div>
+                                <div className="text-sm text-gray-500 space-y-1 pl-1">
+                                    <div className="flex gap-2"><i data-lucide="user" className="w-4 h-4 text-pink-300"></i> {s.contact || '-'}</div>
+                                    <div className="flex gap-2"><i data-lucide="phone" className="w-4 h-4 text-pink-300"></i> {s.phone || '-'}</div>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                    {editSup && (
+                        <div className="fixed inset-0 modal-overlay flex items-center justify-center z-50">
+                            <form onSubmit={handleSaveSup} className="bg-white p-8 rounded-3xl shadow-2xl w-96 fade-in border-4 border-pink-50">
+                                <h3 className="text-lg font-bold mb-4 text-gray-700">{editSup.id === 'NEW' ? '新增供應商' : '編輯供應商'}</h3>
+                                <input name="name" defaultValue={editSup.name} className="w-full border p-2.5 rounded-xl mb-3 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-pink-100 outline-none" placeholder="供應商名稱 (必填)" required />
+                                <input name="contact" defaultValue={editSup.contact} className="w-full border p-2.5 rounded-xl mb-3 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-pink-100 outline-none" placeholder="聯絡人" />
+                                <input name="phone" defaultValue={editSup.phone} className="w-full border p-2.5 rounded-xl mb-4 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-pink-100 outline-none" placeholder="電話" />
+                                <div className="flex justify-end gap-2">
+                                    <button type="button" onClick={() => setEditSup(null)} className="px-5 py-2 text-gray-400 hover:bg-gray-50 rounded-xl">取消</button>
+                                    <button type="submit" className="px-5 py-2 bg-pink-400 text-white rounded-xl hover:bg-pink-500 shadow-lg shadow-pink-200">儲存</button>
+                                </div>
+                            </form>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const ReportsView = ({ inventory, transactions, setInventory }) => {
+            const exportStockTake = () => {
+                const wsData = inventory.map((i, index) => ({ '序號': index + 1, '產品名稱': i.name, '規格': i.spec, '目前系統庫存': i.qty, '盤點數量': '', '備註': '' }));
+                const ws = XLSX.utils.json_to_sheet(wsData);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "盤點單");
+                XLSX.writeFile(wb, `林楊五金_盤點單_${new Date().toISOString().split('T')[0]}.xlsx`);
+            };
+
+            const importStockTake = (e) => {
+                const file = e.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = (evt) => {
+                    const wb = XLSX.read(evt.target.result, { type: 'binary' });
+                    const data = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]);
+                    const newInv = [...inventory];
+                    let updates = 0;
+                    data.forEach(row => {
+                        const name = row['產品名稱'];
+                        const spec = row['規格'];
+                        const realQty = row['盤點數量'];
+                        if (name && realQty !== undefined && realQty !== '') {
+                            const item = newInv.find(i => i.name === name && (i.spec || '') === (spec || ''));
+                            if (item) { item.qty = Number(realQty); updates++; }
+                        }
+                    });
+                    if (confirm(`讀取到 ${updates} 筆庫存修正，確定更新嗎？`)) {
+                        setInventory(newInv);
+                        alert('庫存盤點更新完成');
+                    }
+                };
+                reader.readAsBinaryString(file);
+            };
+
+            const exportInvoices = () => {
+                const sales = transactions.filter(t => t.type === 'OUT');
+                const data = sales.map(t => ({ '單號': t.docNo, '日期': t.date, '客戶': t.partner, '銷售額(未稅)': Math.round(t.taxType === 'exc' ? t.subtotal : t.total / 1.05), '稅額': Math.round(t.tax), '總金額': Math.round(t.total), '稅別': t.taxType === 'inc' ? '內含' : '外加', '備註': t.note }));
+                const ws = XLSX.utils.json_to_sheet(data);
+                const wb = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(wb, ws, "銷項發票明細");
+                XLSX.writeFile(wb, `林楊五金_銷項發票報表_${new Date().toISOString().split('T')[0]}.xlsx`);
+            };
+
+            return (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 fade-in">
+                    <div className="macaron-card p-6 border-orange-100">
+                        <div className="flex items-center gap-2 mb-4">
+                            <div className="bg-orange-100 p-2 rounded-full text-orange-500"><i data-lucide="clipboard-list"></i></div>
+                            <h3 className="font-bold text-gray-700 text-lg">庫存盤點</h3>
+                        </div>
+                        <p className="text-sm text-gray-400 mb-6 pl-10">下載當前庫存 Excel，填寫實際盤點數量後再匯入更新。</p>
+                        <div className="flex flex-col gap-4 pl-10">
+                            <button onClick={exportStockTake} className="btn-macaron border-2 border-orange-300 text-orange-500 px-6 py-3 hover:bg-orange-400 hover:text-white transition">
+                                <i data-lucide="download" className="inline w-4 h-4 mr-2"></i>下載盤點單 (XLSX)
+                            </button>
+                            <div className="border-2 border-dashed border-orange-200 p-6 rounded-2xl bg-orange-50/50 hover:bg-orange-50 transition cursor-pointer relative text-center">
+                                <i data-lucide="upload" className="w-8 h-8 mx-auto text-orange-300 mb-2"></i>
+                                <label className="block text-sm font-bold text-orange-400">上傳盤點結果</label>
+                                <input type="file" onChange={importStockTake} accept=".xlsx" className="absolute inset-0 opacity-0 cursor-pointer w-full h-full" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="macaron-card p-6 border-blue-100">
+                        <div className="flex items-center gap-2 mb-4">
+                            <div className="bg-blue-100 p-2 rounded-full text-blue-500"><i data-lucide="file-spreadsheet"></i></div>
+                            <h3 className="font-bold text-gray-700 text-lg">會計稅務報表</h3>
+                        </div>
+                        <p className="text-sm text-gray-400 mb-6 pl-10">匯出所有銷貨單據，包含未稅金額與營業稅額，供會計記帳使用。</p>
+                        <div className="pl-10">
+                            <button onClick={exportInvoices} className="btn-macaron bg-blue-400 text-white px-6 py-3 w-full hover:bg-blue-500 shadow-lg shadow-blue-200">
+                                匯出銷項發票明細 (XLSX)
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
