@@ -1242,8 +1242,8 @@
                     <main className="w-full max-w-[95%] max-w-[1920px] mx-auto px-4 py-6">
                         {/* 1. Invoice Entry */}
                         {activeTab === 'invoice_entry' && (
-                            <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 fade-in">
-                                <div className="xl:col-span-3 space-y-4">
+                            <div className="grid grid-cols-1 xl:grid-cols-1 gap-6 fade-in">
+                                <div className="space-y-4 max-w-3xl mx-auto">
                                     <div className={`bg-white rounded-xl shadow-sm border p-6 ${editingId ? 'border-orange-300 ring-2 ring-orange-100' : 'border-gray-200'}`}>
                                         <div className="flex justify-between items-center mb-4 border-b pb-4">
                                             <h2 className="text-lg font-semibold flex items-center gap-2 text-blue-700">
@@ -1286,6 +1286,41 @@
                                                         <span className="text-sm font-medium text-purple-800">同時計入門市帳</span>
                                                     </label>
                                                 )}
+                                            </div>
+                                        </div>
+
+                                        {/* 最近開立紀錄 & 本月統計 (移到表單上方，方便在中間查看) */}
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                                            <div className="bg-white border border-indigo-200 p-4 rounded-lg">
+                                                <h4 className="text-indigo-800 font-bold flex items-center gap-2 mb-2"><FileText size={18}/> 最近開立紀錄</h4>
+                                                <div className="space-y-3">
+                                                    {lastInvoiceStats.lastTriplicate ? (
+                                                        <div className="text-sm">
+                                                            <div className="font-bold text-gray-800 text-lg font-mono tracking-wide">{lastInvoiceStats.lastTriplicate.invoiceNumber}</div>
+                                                            <div className="text-xs text-gray-500 flex justify-between"><span>{lastInvoiceStats.lastTriplicate.date}</span><span className="truncate max-w-[140px]">{lastInvoiceStats.lastTriplicate.partyName || '無名稱'}</span></div>
+                                                        </div>
+                                                    ) : <div className="text-sm text-gray-400 italic">尚無三聯式紀錄</div>}
+                                                    {lastInvoiceStats.lastDuplicate ? (
+                                                        <div className="text-sm">
+                                                            <div className="font-bold text-gray-800 text-lg font-mono tracking-wide">{lastInvoiceStats.lastDuplicate.invoiceNumber}</div>
+                                                            <div className="text-xs text-gray-500 flex justify-between"><span>{lastInvoiceStats.lastDuplicate.date}</span><span className="truncate max-w-[140px]">{lastInvoiceStats.lastDuplicate.items?.[0]?.name || '無品項'}</span></div>
+                                                        </div>
+                                                    ) : <div className="text-sm text-gray-400 italic">尚無二聯式紀錄</div>}
+                                                </div>
+                                            </div>
+                                            <div className="bg-white border border-blue-200 p-4 rounded-lg">
+                                                <h4 className="text-blue-800 font-bold flex items-center gap-2 mb-2"><TrendingUp size={18}/> 本月已開立發票</h4>
+                                                <div className="grid grid-cols-2 gap-2">
+                                                    <div className="bg-blue-50 p-2 rounded text-center">
+                                                        <div className="text-xs text-blue-600">張數</div>
+                                                        <div className="text-lg font-bold text-blue-800">{currentMonthInvoiceStats.count} 張</div>
+                                                    </div>
+                                                    <div className="bg-blue-50 p-2 rounded text-center">
+                                                        <div className="text-xs text-blue-600">總金額</div>
+                                                        <div className="text-lg font-bold text-blue-800">${currentMonthInvoiceStats.total.toLocaleString()}</div>
+                                                    </div>
+                                                </div>
+                                                <div className="text-xs text-gray-400 mt-2 text-center">統計範圍：本月份所有的銷項發票</div>
                                             </div>
                                         </div>
 
@@ -1513,14 +1548,16 @@
                                                     );
                                                 })}
 
-                                                {/* Summary row: 明細小計 / 未稅 / 稅額 / 總計 */}
-                                                <div className="flex justify-end gap-4 mt-3 text-sm text-gray-700">
-                                                    <div className="text-right">
-                                                        <div>明細小計: ${""}{Math.round(invoiceForm.items.reduce((s,i)=>s+((parseFloat(i.qty)||0)*(parseFloat(i.price)||0)),0))}</div>
-                                                        <div>未稅金額: ${""}{invoiceCalculated.salesAmount}</div>
-                                                        <div>稅額: ${""}{invoiceCalculated.taxAmount}</div>
-                                                        <div className="font-bold">總計: ${""}{invoiceCalculated.totalAmount}</div>
+                                                {/* Summary row: 明細小計 / 未稅 / 稅額 / 總計 (顯眼顯示) */}
+                                                <div className="mt-3 p-4 bg-yellow-50 rounded-lg border border-yellow-100 text-right">
+                                                    <div className="text-sm text-gray-600 mb-1">明細小計</div>
+                                                    <div className="text-2xl font-extrabold text-gray-900">${""}{Math.round(invoiceForm.items.reduce((s,i)=>s+((parseFloat(i.qty)||0)*(parseFloat(i.price)||0)),0)).toLocaleString()}</div>
+                                                    <div className="flex justify-end gap-6 mt-2 text-sm text-gray-700">
+                                                        <div>未稅: <span className="font-medium">${""}{invoiceCalculated.salesAmount.toLocaleString()}</span></div>
+                                                        <div>稅額: <span className="font-medium">${""}{invoiceCalculated.taxAmount.toLocaleString()}</span></div>
                                                     </div>
+                                                    <div className="mt-3 text-3xl font-bold text-blue-800">總計： ${""}{invoiceCalculated.totalAmount.toLocaleString()}</div>
+                                                    <div className="mt-2 text-lg text-gray-700">{toChineseCurrency(invoiceCalculated.totalAmount)}</div>
                                                 </div>
                                                 <button type="button" onClick={() => setInvoiceForm(prev => ({...prev, items: [...prev.items, {id: Date.now(), name:'', qty:1, price:''}]}))} className="text-sm text-blue-600 flex items-center gap-1 mt-2"><Plus size={14}/> 新增項目</button>
                                             </div>
@@ -1528,19 +1565,22 @@
                                             {/* v2.17 NEW: Multi-Payment Block */}
                                             <div className="bg-emerald-50 p-4 rounded-lg border border-emerald-200">
                                                 <div className="flex items-center gap-2 mb-3">
-                                                    <DollarSign size={20} className="text-emerald-600"/>
-                                                    <span className="font-bold text-emerald-800">收款/付款紀錄：</span>
-                                                    
-                                                    {/* Auto-Calculated Status Badge */}
-                                                    <span className={`text-xs px-2 py-1 rounded-full border ${
-                                                        invoiceCalculated.calculatedStatus === 'paid' ? 'bg-green-100 text-green-800 border-green-300' :
-                                                        invoiceCalculated.calculatedStatus === 'deposit' ? 'bg-orange-100 text-orange-800 border-orange-300' :
-                                                        'bg-red-100 text-red-800 border-red-300'
-                                                    }`}>
-                                                        {invoiceCalculated.calculatedStatus === 'paid' ? '已付清' : 
-                                                         invoiceCalculated.calculatedStatus === 'deposit' ? '部分付' : '未付款'}
-                                                    </span>
-                                                </div>
+                                                        <DollarSign size={20} className="text-emerald-600"/>
+                                                        <span className="font-bold text-emerald-800">收款/付款紀錄：</span>
+                                                        {/* Auto-Calculated Status Badge */}
+                                                        <span className={`text-xs px-2 py-1 rounded-full border ${
+                                                            invoiceCalculated.calculatedStatus === 'paid' ? 'bg-green-100 text-green-800 border-green-300' :
+                                                            invoiceCalculated.calculatedStatus === 'deposit' ? 'bg-orange-100 text-orange-800 border-orange-300' :
+                                                            'bg-red-100 text-red-800 border-red-300'
+                                                        }`}>
+                                                            {invoiceCalculated.calculatedStatus === 'paid' ? '已付清' : 
+                                                             invoiceCalculated.calculatedStatus === 'deposit' ? '部分付' : '未付款'}
+                                                        </span>
+                                                        <div className="ml-auto text-sm text-gray-700">
+                                                            <div className="text-xs">已收/付： <span className="font-bold text-green-700">${""}{invoiceCalculated.paidAmount.toLocaleString()}</span></div>
+                                                            <div className="text-xs">未付餘額： <span className="font-bold text-red-600">${""}{invoiceCalculated.remainingAmount.toLocaleString()}</span></div>
+                                                        </div>
+                                                    </div>
 
                                                 {/* Payment List */}
                                                 <div className="space-y-2 mb-3">
@@ -1661,46 +1701,7 @@
                                         </div>
                                     </div>
 
-                                    {/* v2.8 New Payment Summary Card */}
-                                    <div className="bg-gray-900 text-white p-6 rounded-xl shadow-lg">
-                                        <h3 className="text-gray-400 text-sm mb-4">金額與付款試算</h3>
-                                        <div className="flex justify-between mb-2"><span>銷售額</span> <span>{invoiceCalculated.salesAmount.toLocaleString()}</span></div>
-                                        <div className="flex justify-between mb-4 text-yellow-400"><span>稅額</span> <span>{invoiceCalculated.taxAmount.toLocaleString()}</span></div>
-                                        <div className="flex justify-between text-2xl font-bold border-t border-gray-700 pt-4 mb-2"><span>總計</span> <span>{invoiceCalculated.totalAmount.toLocaleString()}</span></div>
-                                        
-                                        {/* Payment status display */}
-                                        <div className="bg-gray-800 rounded p-3 text-sm space-y-2 border border-gray-700">
-                                            <div className="flex justify-between text-green-400">
-                                                <span>已收/付</span>
-                                                <span>{invoiceCalculated.paidAmount.toLocaleString()}</span>
-                                            </div>
-                                            <div className="flex justify-between text-red-400 font-bold">
-                                                <span>未付餘額</span>
-                                                <span>{invoiceCalculated.remainingAmount.toLocaleString()}</span>
-                                            </div>
-                                        </div>
-
-                                        <div className="text-right text-yellow-300 text-2xl font-bold mt-4 tracking-widest">
-                                            {toChineseCurrency(invoiceCalculated.totalAmount)}
-                                        </div>
-                                    </div>
-
-                                    <div className="bg-white border border-blue-200 p-6 rounded-xl shadow-sm">
-                                        <h3 className="text-blue-800 font-bold flex items-center gap-2 mb-4">
-                                            <TrendingUp size={20} /> 本月已開立發票
-                                        </h3>
-                                        <div className="grid grid-cols-2 gap-4">
-                                            <div className="bg-blue-50 p-3 rounded-lg text-center">
-                                                <div className="text-xs text-blue-600 mb-1">張數</div>
-                                                <div className="text-xl font-bold text-blue-800">{currentMonthInvoiceStats.count} 張</div>
-                                            </div>
-                                            <div className="bg-blue-50 p-3 rounded-lg text-center">
-                                                <div className="text-xs text-blue-600 mb-1">總金額</div>
-                                                <div className="text-xl font-bold text-blue-800">${currentMonthInvoiceStats.total.toLocaleString()}</div>
-                                            </div>
-                                        </div>
-                                        <div className="text-xs text-gray-400 mt-2 text-center">統計範圍：本月份所有的銷項發票</div>
-                                    </div>
+                                    
                                 </div>
                             </div>
                         )}
