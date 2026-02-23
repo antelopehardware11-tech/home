@@ -160,6 +160,7 @@
                 format: 'triplicate',
                 invoiceNumber: '',
                 date: formatDate(new Date()),
+                invoicePeriod: getCurrentMonth(),
                 partyName: '',
                 partyId: '',
                 amountType: 'inclusive',
@@ -209,6 +210,17 @@
             const [filterMonth, setFilterMonth] = useState(getCurrentMonth());
             const [searchTerm, setSearchTerm] = useState('');
             const [filterType, setFilterType] = useState('all');
+            const [filterInvoicePeriod, setFilterInvoicePeriod] = useState('');
+
+            const invoicePeriods = useMemo(() => {
+                const s = new Set();
+                records.forEach(r => {
+                    if (r.recordType === 'invoice') {
+                        s.add(r.invoicePeriod || (r.date || '').slice(0,7));
+                    }
+                });
+                return Array.from(s).filter(Boolean).sort().reverse();
+            }, [records]);
 
             // --- Init & Persistence ---
             useEffect(() => {
@@ -471,6 +483,11 @@
                 return records
                     .filter(r => r.date.startsWith(filterMonth))
                     .filter(r => {
+                        if (!filterInvoicePeriod) return true;
+                        if (r.recordType !== 'invoice') return true;
+                        return (r.invoicePeriod || (r.date || '').slice(0,7)) === filterInvoicePeriod;
+                    })
+                    .filter(r => {
                         if (filterType === 'invoice') return r.recordType === 'invoice';
                         if (filterType === 'general') return r.recordType === 'general';
                         if (filterType === 'monthly') return r.recordType === 'monthly_entry';
@@ -588,7 +605,7 @@
                 setIsLocked(true); // Reset lock state
                 setInvoiceForm({
                     recordType: 'invoice', type: 'sales', format: 'triplicate', invoiceNumber: '',
-                    date: formatDate(new Date()), partyName: '', partyId: '', amountType: 'inclusive', note: '', isStoreTransaction: false,
+                    date: formatDate(new Date()), invoicePeriod: getCurrentMonth(), partyName: '', partyId: '', amountType: 'inclusive', note: '', isStoreTransaction: false,
                     items: [{ id: Date.now(), name: '', qty: 1, price: '' }],
                     payments: [], // v2.17 Reset payments
                     orderDate: '', deliveryDate: '', paymentDueDate: '', sourceMonthlyId: null
@@ -712,6 +729,7 @@
                 if (record.recordType === 'invoice') {
                     setInvoiceForm({
                         ...record,
+                        invoicePeriod: record.invoicePeriod || (record.date || '').slice(0,7),
                         items: record.items || [{ id: Date.now(), name: record.title || '', qty: 1, price: record.totalAmount }],
                         payments: Array.isArray(record.payments) ? record.payments : [], // Ensure Array
                         orderDate: record.orderDate || '',
@@ -918,8 +936,11 @@
                     return `部分付: $${totalPaid} (餘 $${remaining}) - 詳細: ${details}`;
                 };
 
+                // If user selected a specific invoice period, limit exported invoices to that period
+                const exportRecords = filterInvoicePeriod ? records.filter(r => r.recordType !== 'invoice' || ((r.invoicePeriod || (r.date||'').slice(0,7)) === filterInvoicePeriod)) : records;
+
                 // 1. Accountant Data (Sheet 1)
-                const accountantData = records
+                const accountantData = exportRecords
                     .filter(r => r.recordType === 'invoice')
                     .sort((a, b) => new Date(a.date) - new Date(b.date))
                     .map(r => ({
@@ -945,7 +966,7 @@
                 let totalIncome = 0;
                 let totalExpense = 0;
 
-                const managerData = records
+                const managerData = exportRecords
                     .sort((a, b) => new Date(a.date) - new Date(b.date))
                     .map(r => {
                         let amount = parseFloat(r.totalAmount) || parseFloat(r.amount) || 0;
@@ -983,7 +1004,7 @@
                     });
 
                 // 3. Store Cash Data (Sheet 3)
-                const storeData = records
+                const storeData = exportRecords
                     .filter(r => r.recordType === 'general' || (r.recordType === 'invoice' && r.isStoreTransaction))
                     .sort((a, b) => new Date(a.date) - new Date(b.date))
                     .map(r => {
@@ -1071,7 +1092,7 @@
             const exportCSV = () => {
                 const BOM = "\uFEFF";
                 const headers = [
-                    '會計分類', '收支性質', '單號/項目', '日期', '對象/說明',
+                    '會計分類', '收支性質', '單號/項目', '日期', '對象/說明', '發票期別',
                     '統一編號', '品項名稱', '數量', '單價', '小計金額', '稅額',
                     '備註', '總金額(整張)', '是否門市帳', 
                     '付款狀態', '訂貨日', '收貨日', '預計收付日', '已付金額', '未付餘額'
@@ -1135,13 +1156,13 @@
                         else if(paidVal > 0) statusStr = 'partial';
                     }
                     
-                    if (isInv && r.items && r.items.length > 0) {
+                            if (isInv && r.items && r.items.length > 0) {
                         r.items.forEach((item, index) => {
                             const itemSubtotal = (parseFloat(item.qty) || 0) * (parseFloat(item.price) || 0);
                             const taxVal = Math.round(r.taxAmount || 0);
                             const row = [
                                 categoryStr, flowStr, safeCSV(r.invoiceNumber ? `="${r.invoiceNumber}"` : ''), dateStr, safeCSV(r.partyName),
-                                safeCSV(r.partyId ? `="${r.partyId}"` : ''), safeCSV(item.name), item.qty, item.price, Math.round(itemSubtotal), taxVal,
+                                (r.invoicePeriod || (r.date||'').slice(0,7)), safeCSV(r.partyId ? `="${r.partyId}"` : ''), safeCSV(item.name), item.qty, item.price, Math.round(itemSubtotal), taxVal,
                                 safeCSV(r.note), totalAmt, storeFlag,
                                 statusStr, oDate, dDate, dueData, paidVal, remainVal
                             ];
@@ -1153,8 +1174,8 @@
                         const taxVal = Math.round(r.taxAmount || 0);
                         const row = [
                             categoryStr, flowStr, safeCSV(docNum),
-                            dateStr, safeCSV(nameOrTitle), '',
-                            '(無細項)', '1', totalAmt, taxVal,
+                            dateStr, safeCSV(nameOrTitle), (r.invoicePeriod || (r.date||'').slice(0,7)),
+                            '', '(無細項)', '1', totalAmt, taxVal,
                             safeCSV(r.note), totalAmt, storeFlag,
                             isInv ? statusStr : '', isInv ? oDate : '', isInv ? dDate : '', dueData, isInv ? paidVal : '', isInv ? remainVal : ''
                         ];
@@ -1332,7 +1353,7 @@
 
                                         <form onSubmit={submitInvoice} className="space-y-4">
                                             {/* Top Row: Type, Date, Format */}
-                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                                            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                                                 <label className={`cursor-pointer border p-3 rounded-lg flex items-center justify-center gap-2 ${invoiceForm.type === 'sales' ? 'bg-blue-50 border-blue-500 text-blue-700' : ''} ${editingId && isLocked ? 'opacity-50 cursor-not-allowed bg-gray-100' : ''}`}>
                                                     <input type="radio" name="type" value="sales" checked={invoiceForm.type === 'sales'} onChange={handleInvoiceChange} className="hidden" disabled={editingId && isLocked} />
                                                     {editingId && isLocked && <Lock size={14}/>} <TrendingUp size={18} /> 銷項 (開立)
@@ -1367,6 +1388,17 @@
                                                     <option value="triplicate">三聯式 (公司)</option>
                                                     <option value="duplicate">二聯式 (個人)</option>
                                                 </select>
+                                                <div className="relative">
+                                                    <span className="absolute -top-2 left-2 bg-white px-1 text-xs text-gray-500">發票期別</span>
+                                                    <input
+                                                        type="month"
+                                                        name="invoicePeriod"
+                                                        value={invoiceForm.invoicePeriod}
+                                                        onChange={handleInvoiceChange}
+                                                        className={`border rounded-lg p-2 w-full ${editingId && isLocked ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : ''}`}
+                                                        disabled={editingId && isLocked}
+                                                    />
+                                                </div>
                                             </div>
                                             
                                             <div className="flex gap-4 p-3 bg-gray-50 rounded-lg border border-gray-200">
@@ -2178,6 +2210,16 @@
                                             <option value="monthly">僅顯示月結/暫估</option>
                                             <option value="store_only">僅顯示門市帳 (含發票&雜項)</option>
                                         </select>
+                                            <select
+                                                value={filterInvoicePeriod}
+                                                onChange={(e) => setFilterInvoicePeriod(e.target.value)}
+                                                className="border rounded-lg p-2 text-sm"
+                                            >
+                                                <option value="">所有發票期別</option>
+                                                {invoicePeriods.map(p => (
+                                                    <option key={p} value={p}>{p}</option>
+                                                ))}
+                                            </select>
                                     </div>
                                     <div className="relative w-full md:w-64">
                                         <Search className="absolute left-3 top-2.5 text-gray-400" size={16} />
@@ -2199,6 +2241,7 @@
                                                 <tr>
                                                     <th className="px-4 py-3 w-28">日期</th>
                                                     <th className="px-4 py-3 w-20">類型</th>
+                                                    <th className="px-4 py-3 w-28">發票期別</th>
                                                     <th className="px-4 py-3">項目 / 發票號碼</th>
                                                     <th className="px-4 py-3 text-right">金額</th>
                                                     <th className="px-4 py-3 text-center">付款狀態</th>
@@ -2208,7 +2251,7 @@
                                             </thead>
                                             <tbody className="divide-y divide-gray-100">
                                                 {displayedRecords.length === 0 ? (
-                                                    <tr><td colSpan="7" className="p-8 text-center text-gray-400">無資料</td></tr>
+                                                    <tr><td colSpan="8" className="p-8 text-center text-gray-400">無資料</td></tr>
                                                 ) : (
                                                     displayedRecords.map(r => {
                                                         const isInvoice = r.recordType === 'invoice';
@@ -2235,10 +2278,11 @@
                                                                             暫估{isSalesMonthly ? '銷貨' : '進貨'}
                                                                         </span>
                                                                     </td>
-                                                                    <td className="px-4 py-3">
-                                                                        <div className="font-medium text-gray-800">{r.supplierName}</div>
-                                                                        <div className="text-xs text-red-500">預計{isSalesMonthly?'收款':'付款'}: {r.dueDate}</div>
-                                                                    </td>
+                                                                            <td className="px-4 py-3">{(r.date || '').slice(0,7)}</td>
+                                                                            <td className="px-4 py-3">
+                                                                                <div className="font-medium text-gray-800">{r.supplierName}</div>
+                                                                                <div className="text-xs text-red-500">預計{isSalesMonthly?'收款':'付款'}: {r.dueDate}</div>
+                                                                            </td>
                                                                     <td className={`px-4 py-3 text-right font-bold ${isSalesMonthly ? 'text-blue-600' : 'text-orange-600'}`}>
                                                                         {isSalesMonthly ? '+' : '-'}{parseFloat(r.amount).toLocaleString()}
                                                                     </td>
@@ -2270,6 +2314,7 @@
                                                                         {isInvoice ? '發票' : '收支'}
                                                                     </span>
                                                                 </td>
+                                                                <td className="px-4 py-3">{isInvoice ? (r.invoicePeriod || (r.date||'').slice(0,7)) : '-'}</td>
                                                                 <td className="px-4 py-3">
                                                                     {isInvoice ? (
                                                                         <div>
