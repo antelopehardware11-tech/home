@@ -1068,7 +1068,7 @@
                 const BOM = "\uFEFF";
                 const headers = [
                     '會計分類', '收支性質', '單號/項目', '日期', '對象/說明',
-                    '統一編號', '品項名稱', '數量', '單價', '小計金額',
+                    '統一編號', '品項名稱', '數量', '單價', '小計金額', '稅額',
                     '備註', '總金額(整張)', '是否門市帳', 
                     '付款狀態', '訂貨日', '收貨日', '預計收付日', '已付金額', '未付餘額'
                 ];
@@ -1134,9 +1134,10 @@
                     if (isInv && r.items && r.items.length > 0) {
                         r.items.forEach((item, index) => {
                             const itemSubtotal = (parseFloat(item.qty) || 0) * (parseFloat(item.price) || 0);
+                            const taxVal = Math.round(r.taxAmount || 0);
                             const row = [
                                 categoryStr, flowStr, safeCSV(r.invoiceNumber ? `="${r.invoiceNumber}"` : ''), dateStr, safeCSV(r.partyName),
-                                safeCSV(r.partyId ? `="${r.partyId}"` : ''), safeCSV(item.name), item.qty, item.price, Math.round(itemSubtotal),
+                                safeCSV(r.partyId ? `="${r.partyId}"` : ''), safeCSV(item.name), item.qty, item.price, Math.round(itemSubtotal), taxVal,
                                 safeCSV(r.note), totalAmt, storeFlag,
                                 statusStr, oDate, dDate, dueData, paidVal, remainVal
                             ];
@@ -1145,10 +1146,11 @@
                     } else {
                          const nameOrTitle = r.recordType === 'monthly_entry' ? r.supplierName : r.title;
                          const docNum = r.recordType === 'monthly_entry' ? '(暫估)' : r.title;
+                        const taxVal = Math.round(r.taxAmount || 0);
                         const row = [
                             categoryStr, flowStr, safeCSV(docNum),
                             dateStr, safeCSV(nameOrTitle), '',
-                            '(無細項)', '1', totalAmt, totalAmt,
+                            '(無細項)', '1', totalAmt, taxVal,
                             safeCSV(r.note), totalAmt, storeFlag,
                             isInv ? statusStr : '', isInv ? oDate : '', isInv ? dDate : '', dueData, isInv ? paidVal : '', isInv ? remainVal : ''
                         ];
