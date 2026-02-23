@@ -189,6 +189,8 @@
                 date: formatDate(new Date()),
                 title: '', 
                 totalAmount: '',
+                depositAmount: '',
+                overpaymentAmount: '',
                 note: ''
             });
             
@@ -823,6 +825,8 @@
                     ...generalForm,
                     salesAmount: 0, taxAmount: 0,
                     totalAmount: Math.round(parseInt(generalForm.totalAmount)),
+                    depositAmount: Math.round(parseFloat(generalForm.depositAmount || 0)),
+                    overpaymentAmount: Math.round(parseFloat(generalForm.overpaymentAmount || 0)),
                     updatedAt: new Date().toISOString()
                 };
 
@@ -1244,8 +1248,8 @@
                     <main className="w-full max-w-[95%] max-w-[1920px] mx-auto px-4 py-6">
                         {/* 1. Invoice Entry */}
                         {activeTab === 'invoice_entry' && (
-                            <div className="grid grid-cols-1 xl:grid-cols-1 gap-6 fade-in">
-                                <div className="space-y-4 max-w-3xl mx-auto">
+                            <div className="grid grid-cols-1 xl:grid-cols-4 gap-6 fade-in">
+                                <div className="xl:col-span-3 space-y-4">
                                     <div className={`bg-white rounded-xl shadow-sm border p-6 ${editingId ? 'border-orange-300 ring-2 ring-orange-100' : 'border-gray-200'}`}>
                                         <div className="flex justify-between items-center mb-4 border-b pb-4">
                                             <h2 className="text-lg font-semibold flex items-center gap-2 text-blue-700">
@@ -1662,48 +1666,9 @@
                                     </div>
                                 </div>
                                 
-                                {/* Right Sidebar */}
+                                {/* Right Sidebar (保持空間給其他卡片，如未結暫估統計) */}
                                 <div className="space-y-6">
-                                    {/* Last Invoice Stats */}
-                                    <div className="bg-white border border-indigo-200 p-6 rounded-xl shadow-sm">
-                                        <h3 className="text-indigo-800 font-bold flex items-center gap-2 mb-4">
-                                            <FileText size={20} /> 最近開立紀錄
-                                        </h3>
-                                        <div className="space-y-4">
-                                            <div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100">
-                                                <div className="text-xs text-indigo-600 mb-1 flex justify-between items-center">
-                                                    <span>上一筆三聯式 (公司)</span>
-                                                    <span className="text-[10px] bg-white px-1 rounded border border-indigo-200">25</span>
-                                                </div>
-                                                {lastInvoiceStats.lastTriplicate ? (
-                                                    <div>
-                                                        <div className="font-bold text-gray-800 text-lg font-mono tracking-wide">{lastInvoiceStats.lastTriplicate.invoiceNumber}</div>
-                                                        <div className="text-xs text-gray-500 mt-1 flex justify-between">
-                                                            <span>{lastInvoiceStats.lastTriplicate.date}</span>
-                                                            <span className="truncate max-w-[100px]">{lastInvoiceStats.lastTriplicate.partyName || '無名稱'}</span>
-                                                        </div>
-                                                    </div>
-                                                ) : <div className="text-sm text-gray-400 italic">尚無紀錄</div>}
-                                            </div>
-                                            <div className="bg-indigo-50 p-3 rounded-lg border border-indigo-100">
-                                                <div className="text-xs text-indigo-600 mb-1 flex justify-between items-center">
-                                                    <span>上一筆二聯式 (個人)</span>
-                                                    <span className="text-[10px] bg-white px-1 rounded border border-indigo-200">21</span>
-                                                </div>
-                                                {lastInvoiceStats.lastDuplicate ? (
-                                                    <div>
-                                                        <div className="font-bold text-gray-800 text-lg font-mono tracking-wide">{lastInvoiceStats.lastDuplicate.invoiceNumber}</div>
-                                                        <div className="text-xs text-gray-500 mt-1 flex justify-between">
-                                                            <span>{lastInvoiceStats.lastDuplicate.date}</span>
-                                                            <span className="truncate max-w-[100px]">{lastInvoiceStats.lastDuplicate.items?.[0]?.name || '無品項'}</span>
-                                                        </div>
-                                                    </div>
-                                                ) : <div className="text-sm text-gray-400 italic">尚無紀錄</div>}
-                                            </div>
-                                        </div>
-                                    </div>
-
-                                    
+                                    {/* 此側欄目前保留供其他資訊顯示，最近開立紀錄已移至主區上方，避免重複 */}
                                 </div>
                             </div>
                         )}
@@ -1959,6 +1924,31 @@
                                                         onChange={handleGeneralChange} 
                                                         className="w-full border-gray-300 rounded-lg shadow-sm focus:border-emerald-500 focus:ring-emerald-500 p-2.5 border font-mono text-lg"
                                                         required
+                                                    />
+                                                </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700 mb-1">訂金收款 (選填)</label>
+                                                    <input
+                                                        type="number"
+                                                        name="depositAmount"
+                                                        placeholder="0"
+                                                        value={generalForm.depositAmount}
+                                                        onChange={handleGeneralChange}
+                                                        className="w-full border-gray-300 rounded-lg shadow-sm focus:border-emerald-500 focus:ring-emerald-500 p-2.5 border font-mono"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-sm font-medium text-gray-700 mb-1">溢付保留 (選填)</label>
+                                                    <input
+                                                        type="number"
+                                                        name="overpaymentAmount"
+                                                        placeholder="0"
+                                                        value={generalForm.overpaymentAmount}
+                                                        onChange={handleGeneralChange}
+                                                        className="w-full border-gray-300 rounded-lg shadow-sm focus:border-emerald-500 focus:ring-emerald-500 p-2.5 border font-mono"
                                                     />
                                                 </div>
                                             </div>
