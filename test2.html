@@ -1,9 +1,10 @@
+
 <!DOCTYPE html>
 <html lang="zh-TW">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>門市發票與收支管理系統 v2.18 (Excel匯出優化版)</title>
+    <title>門市發票與收支管理系統 v2.24</title>
     
     <!-- 載入 Tailwind CSS (樣式庫) -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -120,24 +121,27 @@
             return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
         };
 
-        // Calculate invoice period based on Taiwan's bi-monthly system (6 periods per year)
-        // Months: 1-2→Period 1, 3-4→Period 2, 5-6→Period 3, 7-8→Period 4, 9-10→Period 5, 11-12→Period 6
-        const getInvoicePeriod = (dateStr) => {
+        // 計算發票期別 (兩個月一期)：回傳期別的起始月份字串 'YYYY-MM'
+        const computeInvoicePeriod = (dateStr) => {
             if (!dateStr) return '';
             const d = new Date(dateStr);
-            const year = d.getFullYear();
-            const month = d.getMonth() + 1; // 1-12
-            const period = Math.ceil(month / 2); // 1-6
-            return `${year}-${period}`;
+            if (isNaN(d)) return '';
+            const y = d.getFullYear();
+            const m = d.getMonth() + 1;
+            const start = (m % 2 === 0) ? (m - 1) : m; // 偶數月屬於前一個期別起始月
+            return `${y}-${String(start).padStart(2, '0')}`;
         };
 
-        const getPeriodMonths = (periodStr) => {
-            if (!periodStr) return '';
-            const [year, period] = periodStr.split('-');
-            const p = parseInt(period);
-            const startMonth = (p - 1) * 2 + 1;
-            const endMonth = p * 2;
-            return `${startMonth}~${endMonth}月`;
+        // 將儲存用的期別 (起始月 'YYYY-MM') 轉為顯示字串 'YYYY-MM~MM'
+        const formatInvoicePeriodDisplay = (periodStart) => {
+            if (!periodStart) return '';
+            const parts = periodStart.split('-');
+            if (parts.length < 2) return periodStart;
+            const y = parts[0];
+            const s = parseInt(parts[1], 10);
+            if (isNaN(s)) return periodStart;
+            const e = s + 1;
+            return `${y}-${String(s).padStart(2,'0')}~${String(e).padStart(2,'0')}`;
         };
 
         const safeCSV = (str) => {
@@ -180,7 +184,7 @@
                 format: 'triplicate',
                 invoiceNumber: '',
                 date: formatDate(new Date()),
-                invoicePeriod: getInvoicePeriod(formatDate(new Date())),
+                invoicePeriod: computeInvoicePeriod(formatDate(new Date())),
                 partyName: '',
                 partyId: '',
                 amountType: 'inclusive',
@@ -212,6 +216,7 @@
                 totalAmount: '',
                 depositAmount: '',
                 overpaymentAmount: '',
+                paymentStatus: 'paid', // 'paid' (已付清), 'deposit' (訂金), 'unpaid' (未付)
                 note: ''
             });
             
@@ -230,23 +235,17 @@
             const [filterMonth, setFilterMonth] = useState(getCurrentMonth());
             const [searchTerm, setSearchTerm] = useState('');
             const [filterType, setFilterType] = useState('all');
-            const [filterInvoicePeriod, setFilterInvoicePeriod] = useState('');
+            const [invoicePeriodStart, setInvoicePeriodStart] = useState('');
+            const [invoicePeriodEnd, setInvoicePeriodEnd] = useState('');
 
             const invoicePeriods = useMemo(() => {
                 const s = new Set();
                 records.forEach(r => {
                     if (r.recordType === 'invoice') {
-                        const period = r.invoicePeriod || getInvoicePeriod(r.date || '');
-                        if (period) s.add(period);
+                        s.add(r.invoicePeriod || computeInvoicePeriod(r.date || ''));
                     }
                 });
-                // Sort by year (desc) then period (desc)
-                return Array.from(s).sort((a, b) => {
-                    const [yearA, periodA] = a.split('-').map(Number);
-                    const [yearB, periodB] = b.split('-').map(Number);
-                    if (yearB !== yearA) return yearB - yearA;
-                    return periodB - periodA;
-                });
+                return Array.from(s).filter(Boolean).sort().reverse();
             }, [records]);
 
             // --- Init & Persistence ---
@@ -266,7 +265,9 @@
                                 // v2.15 Migration
                                 type: r.recordType === 'monthly_entry' && !r.type ? 'purchase' : r.type,
                                 // v2.17 Migration: Ensure payments array exists
-                                payments: Array.isArray(r.payments) ? r.payments : [] 
+                                payments: Array.isArray(r.payments) ? r.payments : [],
+                                // v2.18 Migration: Ensure general records have paymentStatus
+                                paymentStatus: r.recordType === 'general' ? (r.paymentStatus || 'paid') : r.paymentStatus
                             };
 
                             // Convert legacy payment data if payments array is empty
@@ -420,6 +421,19 @@
                 };
             }, [records]);
 
+            const currentYearInvoiceStats = useMemo(() => {
+                const thisYearPrefix = new Date().getFullYear().toString();
+                const relevantInvoices = records.filter(r =>
+                    r.recordType === 'invoice' &&
+                    r.type === 'sales' &&
+                    r.date && r.date.startsWith(thisYearPrefix + '-')
+                );
+                return {
+                    count: relevantInvoices.length,
+                    total: relevantInvoices.reduce((sum, r) => sum + (r.totalAmount || 0), 0)
+                };
+            }, [records]);
+
             // Unpaid Accounts Stats (Modified for v2.17 payments array)
             const unpaidStats = useMemo(() => {
                 // Determine remaining for invoices dynamically
@@ -507,12 +521,21 @@
             }, [records, filterMonth]);
 
             const displayedRecords = useMemo(() => {
+                // Helper to check if a month is within the range
+                const isInPeriodRange = (monthStr) => {
+                    if (!invoicePeriodStart && !invoicePeriodEnd) return true;
+                    const start = invoicePeriodStart || '1900-01';
+                    const end = invoicePeriodEnd || '2099-12';
+                    return monthStr >= start && monthStr <= end;
+                };
+
                 return records
                     .filter(r => r.date.startsWith(filterMonth))
                     .filter(r => {
-                        if (!filterInvoicePeriod) return true;
+                        // Only filter invoices by period range
                         if (r.recordType !== 'invoice') return true;
-                        return (r.invoicePeriod || getInvoicePeriod(r.date || '')) === filterInvoicePeriod;
+                        const invoicePeriod = r.invoicePeriod || computeInvoicePeriod(r.date || '');
+                        return isInPeriodRange(invoicePeriod);
                     })
                     .filter(r => {
                         if (filterType === 'invoice') return r.recordType === 'invoice';
@@ -540,7 +563,7 @@
                         }
                     })
                     .sort((a, b) => new Date(b.date) - new Date(a.date));
-            }, [records, filterMonth, searchTerm, filterType]);
+            }, [records, filterMonth, searchTerm, filterType, invoicePeriodStart, invoicePeriodEnd]);
 
             const partnerStats = useMemo(() => {
                 const stats = {};
@@ -632,13 +655,13 @@
                 setIsLocked(true); // Reset lock state
                 setInvoiceForm({
                     recordType: 'invoice', type: 'sales', format: 'triplicate', invoiceNumber: '',
-                    date: formatDate(new Date()), invoicePeriod: getInvoicePeriod(formatDate(new Date())), partyName: '', partyId: '', amountType: 'inclusive', note: '', isStoreTransaction: false,
+                    date: formatDate(new Date()), invoicePeriod: computeInvoicePeriod(formatDate(new Date())), partyName: '', partyId: '', amountType: 'inclusive', note: '', isStoreTransaction: false,
                     items: [{ id: Date.now(), name: '', qty: 1, price: '' }],
                     payments: [], // v2.17 Reset payments
                     orderDate: '', deliveryDate: '', paymentDueDate: '', sourceMonthlyId: null
                 });
                 setGeneralForm({
-                    recordType: 'general', type: 'income', date: formatDate(new Date()), title: '', totalAmount: '', note: ''
+                    recordType: 'general', type: 'income', date: formatDate(new Date()), title: '', totalAmount: '', paymentStatus: 'paid', note: ''
                 });
                 setMonthlyForm({
                      recordType: 'monthly_entry', type: 'purchase', date: formatDate(new Date()), supplierName: '', amount: '', paymentTerms: '30', dueDate: addDays(new Date(), 30), note: ''
@@ -689,6 +712,12 @@
 
             const handleInvoiceChange = (e) => {
                 const { name, value, type, checked } = e.target;
+                // 當使用者變更發票日期時，自動設定兩個月一期的發票期別
+                if (name === 'date') {
+                    const newPeriod = computeInvoicePeriod(value);
+                    setInvoiceForm(prev => ({ ...prev, date: value, invoicePeriod: newPeriod }));
+                    return;
+                }
                 setInvoiceForm(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
             };
             
@@ -756,7 +785,7 @@
                 if (record.recordType === 'invoice') {
                     setInvoiceForm({
                         ...record,
-                        invoicePeriod: record.invoicePeriod || getInvoicePeriod(record.date || ''),
+                        invoicePeriod: record.invoicePeriod || computeInvoicePeriod(record.date || (record.date || '').slice(0,7)),
                         items: record.items || [{ id: Date.now(), name: record.title || '', qty: 1, price: record.totalAmount }],
                         payments: Array.isArray(record.payments) ? record.payments : [], // Ensure Array
                         orderDate: record.orderDate || '',
@@ -872,6 +901,7 @@
                     totalAmount: Math.round(parseInt(generalForm.totalAmount)),
                     depositAmount: Math.round(parseFloat(generalForm.depositAmount || 0)),
                     overpaymentAmount: Math.round(parseFloat(generalForm.overpaymentAmount || 0)),
+                    paymentStatus: generalForm.paymentStatus || 'paid', // 確保 paymentStatus 被保存
                     updatedAt: new Date().toISOString()
                 };
 
@@ -883,7 +913,7 @@
                     setRecords(prev => [{ ...recordData, id: Date.now().toString(), createdAt: new Date().toISOString() }, ...prev]);
                     showNotify('收支紀錄成功');
                 }
-                setGeneralForm(prev => ({ ...prev, title: '', totalAmount: '', note: '' }));
+                setGeneralForm(prev => ({ ...prev, title: '', totalAmount: '', depositAmount: '', overpaymentAmount: '', paymentStatus: 'paid', note: '' }));
             };
 
             const deleteRecord = (id) => {
@@ -963,8 +993,16 @@
                     return `部分付: $${totalPaid} (餘 $${remaining}) - 詳細: ${details}`;
                 };
 
-                // If user selected a specific invoice period, limit exported invoices to that period
-                const exportRecords = filterInvoicePeriod ? records.filter(r => r.recordType !== 'invoice' || ((r.invoicePeriod || getInvoicePeriod(r.date||'')) === filterInvoicePeriod)) : records;
+                // If user selected a specific invoice period range, limit exported invoices to that range
+                const isInPeriodRange = (monthStr) => {
+                    if (!invoicePeriodStart && !invoicePeriodEnd) return true;
+                    const start = invoicePeriodStart || '1900-01';
+                    const end = invoicePeriodEnd || '2099-12';
+                    return monthStr >= start && monthStr <= end;
+                };
+                const exportRecords = records.filter(r => 
+                    r.recordType !== 'invoice' || isInPeriodRange(r.invoicePeriod || computeInvoicePeriod(r.date || ''))
+                );
 
                 // 1. Accountant Data (Sheet 1)
                 const accountantData = exportRecords
@@ -1084,6 +1122,126 @@
                 showNotify("Excel (含付款明細) 報表匯出成功");
             };
             
+            const exportFilteredRecords = () => {
+                if (!window.XLSX) {
+                    return showNotify("Excel 元件載入失敗，請檢查網路連線", "error");
+                }
+
+                if (displayedRecords.length === 0) {
+                    return showNotify("目前沒有符合篩選條件的資料", "error");
+                }
+
+                const periodDesc = invoicePeriodStart || invoicePeriodEnd 
+                    ? `${invoicePeriodStart || '開始'} ~ ${invoicePeriodEnd || '結束'}`
+                    : '全部';
+
+                // Format filtered records for export
+                const getPaymentDetails = (record) => {
+                    if (!record.payments || record.payments.length === 0) return '未付款';
+                    const details = record.payments.map(p => `${p.date} [${p.method}] $${p.amount}`).join('; ');
+                    const totalPaid = record.payments.reduce((s,p)=>s+(parseFloat(p.amount)||0),0);
+                    const remaining = (record.totalAmount || 0) - totalPaid;
+                    if (remaining <= 0) return `已付清 (${details})`;
+                    return `部分付: $${totalPaid} (餘 $${remaining}) - 詳細: ${details}`;
+                };
+
+                // Helper to determine record type and category consistently
+                const getRecordCategory = (r) => {
+                    if (r.recordType === 'invoice') {
+                        return r.type === 'sales' ? '銷售發票' : '進貨發票';
+                    } else if (r.recordType === 'general') {
+                        return r.type === 'income' ? '雜項收入' : '雜項支出';
+                    } else if (r.recordType === 'monthly_entry') {
+                        // 相容舊備份：月結對象如果無 type，預設為 'purchase'（進貨/應付）
+                        const mType = r.type || 'purchase';
+                        return mType === 'sales' ? '月結銷貨(暫估)' : '月結進貨(暫估)';
+                    }
+                    return '';
+                };
+
+                // Helper to determine if record is income
+                const isIncomeRecord = (r) => {
+                    if (r.recordType === 'invoice') return r.type === 'sales';
+                    if (r.recordType === 'general') return r.type === 'income';
+                    if (r.recordType === 'monthly_entry') return (r.type || 'purchase') === 'sales';
+                    return false;
+                };
+
+                // Convert records to export format with consistent calculations
+                const exportData = displayedRecords.map(r => {
+                    // 確保 amount 被正確轉換為數字
+                    let amount = parseFloat(r.totalAmount || r.amount || 0) || 0;
+                    let category = getRecordCategory(r);
+                    let description = '';
+                    let invoicePeriod = '';
+                    const isIncome = isIncomeRecord(r);
+
+                    if (r.recordType === 'invoice') {
+                        description = `${r.partyName} - ${r.invoiceNumber}`;
+                        invoicePeriod = formatInvoicePeriodDisplay(r.invoicePeriod || computeInvoicePeriod(r.date));
+                    } else if (r.recordType === 'general') {
+                        description = r.title;
+                        invoicePeriod = r.date.slice(0,7);
+                    } else if (r.recordType === 'monthly_entry') {
+                        description = r.supplierName;
+                        invoicePeriod = r.date.slice(0,7);
+                    }
+
+                    return {
+                        "日期": r.date,
+                        "發票期別": invoicePeriod,
+                        "類別": category,
+                        "項目/說明": description,
+                        "金額": amount,
+                        "收入": isIncome ? amount : 0,
+                        "支出": isIncome ? 0 : amount,
+                        "付款狀態": r.recordType === 'invoice' ? getPaymentDetails(r) : '---',
+                        "備註": r.note || ''
+                    };
+                });
+
+                // 計算摘要時確保正確的數字轉換
+                const totalIncome = exportData.reduce((sum, item) => sum + (parseFloat(item['收入']) || 0), 0);
+                const totalExpense = exportData.reduce((sum, item) => sum + (parseFloat(item['支出']) || 0), 0);
+                const netAmount = totalIncome - totalExpense;
+
+                // Create Excel file
+                const wb = XLSX.utils.book_new();
+                const ws = XLSX.utils.json_to_sheet([]);
+
+                // Add summary section
+                XLSX.utils.sheet_add_aoa(ws, [
+                    [`篩選資料匯出 - ${new Date().toLocaleString()}`],
+                    [`發票期別區間: ${periodDesc}`],
+                    [`紀錄月份: ${filterMonth}`],
+                    [`總筆數: ${displayedRecords.length}`],
+                    [`總收入: $${Math.round(totalIncome).toLocaleString()}`],
+                    [`總支出: $${Math.round(totalExpense).toLocaleString()}`],
+                    [`淨額: $${Math.round(netAmount).toLocaleString()}`],
+                    [""]
+                ], { origin: "A1" });
+
+                // Add data
+                XLSX.utils.sheet_add_json(ws, exportData, { origin: "A9" });
+                
+                // Set column widths
+                ws['!cols'] = [
+                    { wch: 12 },   // 日期
+                    { wch: 12 },   // 發票期別
+                    { wch: 14 },   // 類別
+                    { wch: 25 },   // 項目/說明
+                    { wch: 12 },   // 金額
+                    { wch: 12 },   // 收入
+                    { wch: 12 },   // 支出
+                    { wch: 20 },   // 付款狀態
+                    { wch: 15 }    // 備註
+                ];
+
+                XLSX.utils.book_append_sheet(wb, ws, "篩選資料");
+                XLSX.writeFile(wb, `帳務篩選明細_${periodDesc.replace(/[~\/\\:]/g, '-')}_${new Date().toISOString().slice(0,10)}.xlsx`);
+                showNotify("篩選資料成功匯出");
+            };
+            
             const exportPartnersCSV = () => {
                 const BOM = "\uFEFF";
                 const headers = ['廠商/客戶名稱', '統一編號', '交易次數', '最近交易日', '總交易金額'];
@@ -1189,7 +1347,7 @@
                             const taxVal = Math.round(r.taxAmount || 0);
                             const row = [
                                 categoryStr, flowStr, safeCSV(r.invoiceNumber ? `="${r.invoiceNumber}"` : ''), dateStr, safeCSV(r.partyName),
-                                (r.invoicePeriod || getInvoicePeriod(r.date||'')), safeCSV(r.partyId ? `="${r.partyId}"` : ''), safeCSV(item.name), item.qty, item.price, Math.round(itemSubtotal), taxVal,
+                                formatInvoicePeriodDisplay(r.invoicePeriod || computeInvoicePeriod(r.date)), safeCSV(r.partyId ? `="${r.partyId}"` : ''), safeCSV(item.name), item.qty, item.price, Math.round(itemSubtotal), taxVal,
                                 safeCSV(r.note), totalAmt, storeFlag,
                                 statusStr, oDate, dDate, dueData, paidVal, remainVal
                             ];
@@ -1201,7 +1359,7 @@
                         const taxVal = Math.round(r.taxAmount || 0);
                         const row = [
                             categoryStr, flowStr, safeCSV(docNum),
-                            dateStr, safeCSV(nameOrTitle), (r.invoicePeriod || getInvoicePeriod(r.date||'')),
+                            dateStr, safeCSV(nameOrTitle), formatInvoicePeriodDisplay(r.invoicePeriod || computeInvoicePeriod(r.date)),
                             '', '(無細項)', '1', totalAmt, taxVal,
                             safeCSV(r.note), totalAmt, storeFlag,
                             isInv ? statusStr : '', isInv ? oDate : '', isInv ? dDate : '', dueData, isInv ? paidVal : '', isInv ? remainVal : ''
@@ -1364,17 +1522,25 @@
                                             </div>
                                             <div className="bg-white border border-blue-200 p-4 rounded-lg">
                                                 <h4 className="text-blue-800 font-bold flex items-center gap-2 mb-2"><TrendingUp size={18}/> 本月已開立發票</h4>
-                                                <div className="grid grid-cols-2 gap-2">
+                                                <div className="grid grid-cols-4 gap-2">
                                                     <div className="bg-blue-50 p-2 rounded text-center">
-                                                        <div className="text-xs text-blue-600">張數</div>
+                                                        <div className="text-xs text-blue-600">本月張數</div>
                                                         <div className="text-lg font-bold text-blue-800">{currentMonthInvoiceStats.count} 張</div>
                                                     </div>
                                                     <div className="bg-blue-50 p-2 rounded text-center">
-                                                        <div className="text-xs text-blue-600">總金額</div>
+                                                        <div className="text-xs text-blue-600">本月總金額</div>
                                                         <div className="text-lg font-bold text-blue-800">${currentMonthInvoiceStats.total.toLocaleString()}</div>
                                                     </div>
+                                                    <div className="bg-blue-50 p-2 rounded text-center">
+                                                        <div className="text-xs text-blue-600">今年張數</div>
+                                                        <div className="text-lg font-bold text-blue-800">{currentYearInvoiceStats.count} 張</div>
+                                                    </div>
+                                                    <div className="bg-blue-50 p-2 rounded text-center">
+                                                        <div className="text-xs text-blue-600">今年總金額</div>
+                                                        <div className="text-lg font-bold text-blue-800">${currentYearInvoiceStats.total.toLocaleString()}</div>
+                                                    </div>
                                                 </div>
-                                                <div className="text-xs text-gray-400 mt-2 text-center">統計範圍：本月份所有的銷項發票</div>
+                                                <div className="text-xs text-gray-400 mt-2 text-center">統計範圍：本月份 & 今年 (銷項發票)</div>
                                             </div>
                                         </div>
 
@@ -1415,23 +1581,7 @@
                                                     <option value="triplicate">三聯式 (公司)</option>
                                                     <option value="duplicate">二聯式 (個人)</option>
                                                 </select>
-                                                <div className="relative">
-                                                    <span className="absolute -top-2 left-2 bg-white px-1 text-xs text-gray-500">發票期別</span>
-                                                    <select
-                                                        name="invoicePeriod"
-                                                        value={invoiceForm.invoicePeriod}
-                                                        onChange={handleInvoiceChange}
-                                                        className={`border rounded-lg p-2 w-full ${editingId && isLocked ? 'bg-gray-100 text-gray-500 cursor-not-allowed' : ''}`}
-                                                        disabled={editingId && isLocked}
-                                                    >
-                                                        {[...Array(6)].map((_, idx) => {
-                                                            const period = idx + 1;
-                                                            const year = new Date().getFullYear();
-                                                            const val = `${year}-${period}`;
-                                                            return <option key={val} value={val}>{val} ({getPeriodMonths(val)})</option>;
-                                                        })}
-                                                    </select>
-                                                </div>
+                                                {/* 發票期別已移除：系統自動依發票日期分類為兩個月一期 */}
                                             </div>
                                             
                                             <div className="flex gap-4 p-3 bg-gray-50 rounded-lg border border-gray-200">
@@ -2019,6 +2169,24 @@
                                             </div>
 
                                             <div>
+                                                <label className="block text-sm font-medium text-gray-700 mb-2">付款狀態</label>
+                                                <div className="grid grid-cols-3 gap-2">
+                                                    <label className={`cursor-pointer border p-3 rounded-lg text-center transition-all text-sm ${generalForm.paymentStatus === 'paid' ? 'bg-blue-50 border-blue-500 text-blue-700 font-semibold' : 'bg-gray-50 hover:bg-gray-100'}`}>
+                                                        <input type="radio" name="paymentStatus" value="paid" checked={generalForm.paymentStatus === 'paid'} onChange={handleGeneralChange} className="hidden" />
+                                                        ✓ 已付清
+                                                    </label>
+                                                    <label className={`cursor-pointer border p-3 rounded-lg text-center transition-all text-sm ${generalForm.paymentStatus === 'deposit' ? 'bg-orange-50 border-orange-500 text-orange-700 font-semibold' : 'bg-gray-50 hover:bg-gray-100'}`}>
+                                                        <input type="radio" name="paymentStatus" value="deposit" checked={generalForm.paymentStatus === 'deposit'} onChange={handleGeneralChange} className="hidden" />
+                                                        ◐ 訂金
+                                                    </label>
+                                                    <label className={`cursor-pointer border p-3 rounded-lg text-center transition-all text-sm ${generalForm.paymentStatus === 'unpaid' ? 'bg-red-50 border-red-500 text-red-700 font-semibold' : 'bg-gray-50 hover:bg-gray-100'}`}>
+                                                        <input type="radio" name="paymentStatus" value="unpaid" checked={generalForm.paymentStatus === 'unpaid'} onChange={handleGeneralChange} className="hidden" />
+                                                        ✗ 未付
+                                                    </label>
+                                                </div>
+                                            </div>
+
+                                            <div>
                                                 <label className="block text-sm font-medium text-gray-700 mb-1">項目名稱 / 摘要</label>
                                                 <input 
                                                     type="text" 
@@ -2243,26 +2411,48 @@
                                             <option value="monthly">僅顯示月結/暫估</option>
                                             <option value="store_only">僅顯示門市帳 (含發票&雜項)</option>
                                         </select>
-                                            <select
-                                                value={filterInvoicePeriod}
-                                                onChange={(e) => setFilterInvoicePeriod(e.target.value)}
-                                                className="border rounded-lg p-2 text-sm"
+                                        <div className="flex items-center gap-2">
+                                            <label className="text-xs text-gray-600 whitespace-nowrap">發票期別區間:</label>
+                                            <input 
+                                                type="month" 
+                                                value={invoicePeriodStart} 
+                                                onChange={(e) => setInvoicePeriodStart(e.target.value)}
+                                                className="border rounded-lg p-2 text-sm w-32"
+                                                placeholder="開始月份"
+                                            />
+                                            <span className="text-gray-600">～</span>
+                                            <input 
+                                                type="month" 
+                                                value={invoicePeriodEnd} 
+                                                onChange={(e) => setInvoicePeriodEnd(e.target.value)}
+                                                className="border rounded-lg p-2 text-sm w-32"
+                                                placeholder="結束月份"
+                                            />
+                                            <button
+                                                onClick={() => { setInvoicePeriodStart(''); setInvoicePeriodEnd(''); }}
+                                                className="text-xs bg-gray-300 hover:bg-gray-400 px-2 py-1.5 rounded text-gray-700 transition-colors"
                                             >
-                                                <option value="">所有發票期別</option>
-                                                {invoicePeriods.map(p => (
-                                                    <option key={p} value={p}>{p} ({getPeriodMonths(p)})</option>
-                                                ))}
-                                            </select>
+                                                清除
+                                            </button>
+                                        </div>
                                     </div>
-                                    <div className="relative w-full md:w-64">
-                                        <Search className="absolute left-3 top-2.5 text-gray-400" size={16} />
-                                        <input 
-                                            type="text" 
-                                            placeholder="搜尋..." 
-                                            value={searchTerm}
-                                            onChange={(e) => setSearchTerm(e.target.value)}
-                                            className="pl-9 p-2 border rounded-lg w-full text-sm"
-                                        />
+                                    <div className="flex items-center gap-2 w-full md:w-auto">
+                                        <div className="relative flex-1 md:flex-none md:w-64">
+                                            <Search className="absolute left-3 top-2.5 text-gray-400" size={16} />
+                                            <input 
+                                                type="text" 
+                                                placeholder="搜尋..." 
+                                                value={searchTerm}
+                                                onChange={(e) => setSearchTerm(e.target.value)}
+                                                className="pl-9 p-2 border rounded-lg w-full text-sm"
+                                            />
+                                        </div>
+                                        <button
+                                            onClick={exportFilteredRecords}
+                                            className="bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-2 rounded-lg text-sm flex items-center gap-2 transition-colors"
+                                        >
+                                            <Download size={16}/> 匯出篩選資料
+                                        </button>
                                     </div>
                                 </div>
 
@@ -2289,15 +2479,20 @@
                                                     displayedRecords.map(r => {
                                                         const isInvoice = r.recordType === 'invoice';
                                                         const isMonthly = r.recordType === 'monthly_entry';
+                                                        const isGeneral = r.recordType === 'general';
                                                         const isIncome = isInvoice ? (r.type === 'sales') : (r.type === 'income');
                                                         
-                                                        // v2.17 Status calc
+                                                        // 計算付款狀態
                                                         let pStatus = 'unpaid';
                                                         if (isInvoice) {
+                                                            // 發票：基於已支付金額
                                                             const paid = (r.payments||[]).reduce((s,p)=>s+(parseFloat(p.amount)||0),0);
                                                             const total = r.totalAmount || 0;
                                                             if (paid >= total && total > 0) pStatus = 'paid';
                                                             else if (paid > 0) pStatus = 'deposit';
+                                                        } else if (isGeneral) {
+                                                            // 門市收支：從 paymentStatus 欄位讀取
+                                                            pStatus = r.paymentStatus || 'paid'; // 預設已付清
                                                         }
                                                         
                                                         // 月結暫估
@@ -2311,7 +2506,7 @@
                                                                             暫估{isSalesMonthly ? '銷貨' : '進貨'}
                                                                         </span>
                                                                     </td>
-                                                                            <td className="px-4 py-3">{getInvoicePeriod(r.date)||''} ({getPeriodMonths(getInvoicePeriod(r.date)||'')})</td>
+                                                                            <td className="px-4 py-3">{(r.date || '').slice(0,7)}</td>
                                                                             <td className="px-4 py-3">
                                                                                 <div className="font-medium text-gray-800">{r.supplierName}</div>
                                                                                 <div className="text-xs text-red-500">預計{isSalesMonthly?'收款':'付款'}: {r.dueDate}</div>
@@ -2347,7 +2542,7 @@
                                                                         {isInvoice ? '發票' : '收支'}
                                                                     </span>
                                                                 </td>
-                                                                <td className="px-4 py-3">{isInvoice ? `${r.invoicePeriod || getInvoicePeriod(r.date||'')} (${getPeriodMonths(r.invoicePeriod || getInvoicePeriod(r.date||''))})` : '-'}</td>
+                                                                <td className="px-4 py-3">{isInvoice ? formatInvoicePeriodDisplay(r.invoicePeriod || computeInvoicePeriod(r.date)) : '-'}</td>
                                                                 <td className="px-4 py-3">
                                                                     {isInvoice ? (
                                                                         <div>
@@ -2365,7 +2560,7 @@
                                                                     {isIncome ? '+' : '-'}{r.totalAmount.toLocaleString()}
                                                                 </td>
                                                                 <td className="px-4 py-3 text-center">
-                                                                    {isInvoice ? (
+                                                                    {(isInvoice || isGeneral) ? (
                                                                         <span className={`text-xs px-2 py-1 rounded-full ${
                                                                             pStatus === 'paid' ? 'bg-green-100 text-green-800' :
                                                                             pStatus === 'deposit' ? 'bg-orange-100 text-orange-800' :
@@ -2772,6 +2967,17 @@
                                             <li><span className="font-bold text-gray-800">付款狀態自動計算：</span> 系統會根據所有付款紀錄的總和，自動顯示「未付」、「部分付」或「已付清」。</li>
                                             <li><span className="font-bold text-gray-800">編輯安全鎖：</span> 編輯既有發票時，「發票號碼」與「日期」預設為鎖定狀態，防止誤改。需點擊標題旁的「🔓 解鎖」按鈕才能修改。</li>
                                             <li><span className="font-bold text-gray-800">舊資料升級：</span> 舊版本的付款狀態會自動轉換為新的付款紀錄格式，無需手動調整。</li>
+                                        </ul>
+                                    </section>
+                                    <section>
+                                        <h3 className="text-lg font-bold text-blue-700 border-b border-blue-100 pb-2 mb-3">操作流程 (給新使用者)</h3>
+                                        <ul className="list-disc list-inside space-y-2 text-gray-600 text-sm leading-relaxed">
+                                            <li><span className="font-bold text-gray-800">開立發票：</span> 前往「正規發票開立」填寫發票日期、發票號碼、統一編號與對象，新增品項後按 <span className="font-medium">儲存</span>。系統會依據發票日期自動將發票歸類到「兩個月一期」的發票期別 (例如 1-2 月、3-4 月)。</li>
+                                            <li><span className="font-bold text-gray-800">查詢與篩選：</span> 在「列表與報表」頁面使用上方的月份、類型、發票期別區間與關鍵字搜尋快速過濾紀錄。</li>
+                                            <li><span className="font-bold text-gray-800">付款與狀態：</span> 可在發票內新增多筆付款紀錄；系統會自動計算並顯示「未付款 / 部分付 / 已付清」。</li>
+                                            <li><span className="font-bold text-gray-800">月結 / 暫估：</span> 若有月結交易，請於「月結/暫估」新增紀錄，之後可點選該列「轉正」將暫估轉為正式發票。</li>
+                                            <li><span className="font-bold text-gray-800">匯出與備份：</span> 可匯出 CSV/Excel 做會計或管理報表，也可下載 JSON 完整備份；匯入 JSON 可還原資料。</li>
+                                            <li><span className="font-bold text-gray-800">移交與重置：</span> 移交系統給他人時，請先在「備份資料 (JSON)」下載檔案；若要清空系統，務必先備份再使用「清空重置系統」功能。</li>
                                         </ul>
                                     </section>
                                     <section>
